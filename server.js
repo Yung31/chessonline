@@ -18,19 +18,24 @@ const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET || JWT_SECRET.length < 32) {
   throw new Error("Set JWT_SECRET to a random secret of at least 32 characters.");
 }
+const ADMIN_ACCESS_KEY = process.env.ADMIN_ACCESS_KEY || "";
 const ADMIN_USERNAME = (process.env.ADMIN_USERNAME || "").trim().toLowerCase();
-const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN;
-if (CLIENT_ORIGIN) {
+const CLIENT_ORIGINS = (process.env.CLIENT_ORIGIN || "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+for (const origin of CLIENT_ORIGINS) {
   let parsedClientOrigin;
   try {
-    parsedClientOrigin = new URL(CLIENT_ORIGIN);
+    parsedClientOrigin = new URL(origin);
   } catch {
     throw new Error("CLIENT_ORIGIN must be an absolute origin without a path.");
   }
-  if (parsedClientOrigin.origin !== CLIENT_ORIGIN) {
+  if (parsedClientOrigin.origin !== origin) {
     throw new Error("CLIENT_ORIGIN must be an absolute origin without a path.");
   }
-} else if (process.env.NODE_ENV === "production") {
+}
+if (CLIENT_ORIGINS.length === 0 && process.env.NODE_ENV === "production") {
   throw new Error("Set CLIENT_ORIGIN to the deployed frontend origin in production.");
 }
 
@@ -46,6 +51,8 @@ db.exec(`
     password_hash TEXT NOT NULL,
     experience INTEGER NOT NULL DEFAULT 0,
     win_streak INTEGER NOT NULL DEFAULT 0,
+    bot_experience INTEGER NOT NULL DEFAULT 0,
+    bot_win_streak INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
   CREATE TABLE IF NOT EXISTS friendships (
@@ -84,21 +91,42 @@ function removeColumn(table, column) {
 
 ensureColumn("accounts", "experience", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("accounts", "win_streak", "INTEGER NOT NULL DEFAULT 0");
+ensureColumn("accounts", "bot_experience", "INTEGER NOT NULL DEFAULT 0");
+ensureColumn("accounts", "bot_win_streak", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("games", "white_xp", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("games", "black_xp", "INTEGER NOT NULL DEFAULT 0");
 removeColumn("accounts", "rating");
 
 const app = express();
 app.disable("x-powered-by");
+function isSameOriginRequest(req, origin) {
+  let parsedOrigin;
+  try {
+    parsedOrigin = new URL(origin);
+  } catch {
+    return false;
+  }
+  const forwardedProtocol = req.get("x-forwarded-proto")?.split(",")[0].trim();
+  const requestProtocol = forwardedProtocol || req.protocol;
+  if (requestProtocol !== "http" && requestProtocol !== "https") return false;
+  try {
+    return parsedOrigin.origin === new URL(`${requestProtocol}://${req.get("host")}`).origin;
+  } catch {
+    return false;
+  }
+}
+
 app.use((req, res, next) => {
-  if (!CLIENT_ORIGIN) return next();
+  if (CLIENT_ORIGINS.length === 0) return next();
   const origin = req.get("Origin");
   if (!origin) return next();
-  if (origin !== CLIENT_ORIGIN) return res.status(403).json({ error: "Origin not allowed." });
+  if (!CLIENT_ORIGINS.includes(origin) && !isSameOriginRequest(req, origin)) {
+    return res.status(403).json({ error: "Origin not allowed." });
+  }
 
-  res.setHeader("Access-Control-Allow-Origin", CLIENT_ORIGIN);
+  res.setHeader("Access-Control-Allow-Origin", origin);
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+  res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Admin-Key");
   res.setHeader("Access-Control-Max-Age", "86400");
   res.vary("Origin");
   if (req.method === "OPTIONS") return res.sendStatus(204);
@@ -111,7 +139,8 @@ const frontendFiles = new Map([
   ["/index.html", "index.html"],
   ["/app.js", "app.js"],
   ["/config.js", "config.js"],
-  ["/styles.css", "styles.css"]
+  ["/styles.css", "styles.css"],
+  ["/vendor/chess.js", "node_modules/chess.js/dist/esm/chess.js"]
 ]);
 app.get([...frontendFiles.keys()], (req, res, next) => {
   res.sendFile(path.join(__dirname, frontendFiles.get(req.path)), (error) => {
@@ -119,19 +148,24 @@ app.get([...frontendFiles.keys()], (req, res, next) => {
   });
 });
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: CLIENT_ORIGIN || true } });
+const io = new Server(server, { cors: { origin: CLIENT_ORIGINS.length ? CLIENT_ORIGINS : true } });
 const games = new Map();
+const botGames = new Map();
 const queue = [];
 const userSockets = new Map();
 
 function publicAccount(account) {
   const experience = account.experience || 0;
+  const botExperience = account.bot_experience || 0;
   return {
     id: account.id,
     username: account.username,
     experience,
     winStreak: account.win_streak || 0,
-    rank: rankForExperience(experience)
+    rank: rankForExperience(experience),
+    botExperience,
+    botWinStreak: account.bot_win_streak || 0,
+    botRank: rankForExperience(botExperience)
   };
 }
 
@@ -143,7 +177,10 @@ function sessionAccount(account) {
 }
 
 function getAccountById(id) {
-  return db.prepare("SELECT id, username, experience, win_streak FROM accounts WHERE id = ?").get(id);
+  return db.prepare(`
+    SELECT id, username, experience, win_streak, bot_experience, bot_win_streak
+    FROM accounts WHERE id = ?
+  `).get(id);
 }
 
 function signToken(account) {
@@ -166,6 +203,23 @@ function auth(req, res, next) {
 function requireAdmin(req, res, next) {
   if (!ADMIN_USERNAME || req.account.username.toLowerCase() !== ADMIN_USERNAME) {
     return res.status(403).json({ error: "Admin access required." });
+  }
+  next();
+}
+
+function validAdminKey(value) {
+  if (!ADMIN_ACCESS_KEY || typeof value !== "string") return false;
+  const provided = Buffer.from(value);
+  const expected = Buffer.from(ADMIN_ACCESS_KEY);
+  return provided.length === expected.length && crypto.timingSafeEqual(provided, expected);
+}
+
+function requireAdminKey(req, res, next) {
+  if (!ADMIN_ACCESS_KEY) {
+    return res.status(503).json({ error: "Admin key is not configured on the server." });
+  }
+  if (!validAdminKey(req.get("X-Admin-Key"))) {
+    return res.status(403).json({ error: "A valid admin key is required." });
   }
   next();
 }
@@ -212,14 +266,24 @@ app.post("/api/auth/login", async (req, res) => {
 
 app.get("/api/me", auth, (req, res) => res.json({ account: sessionAccount(req.account) }));
 
-app.get("/api/admin/users", auth, requireAdmin, (_req, res) => {
+app.post("/api/admin/verify-key", auth, requireAdmin, (req, res) => {
+  if (!ADMIN_ACCESS_KEY) {
+    return res.status(503).json({ error: "Admin key is not configured on the server." });
+  }
+  if (!validAdminKey(req.body?.key)) {
+    return res.status(403).json({ error: "Invalid admin key." });
+  }
+  res.json({ verified: true });
+});
+
+app.get("/api/admin/users", auth, requireAdmin, requireAdminKey, (_req, res) => {
   const users = db.prepare("SELECT id, username, experience, win_streak FROM accounts ORDER BY username COLLATE NOCASE")
     .all()
     .map(publicAccount);
   res.json({ users });
 });
 
-app.patch("/api/admin/users/:id/progression", auth, requireAdmin, (req, res) => {
+app.patch("/api/admin/users/:id/progression", auth, requireAdmin, requireAdminKey, (req, res) => {
   const account = getAccountById(req.params.id);
   if (!account) return res.status(404).json({ error: "Account not found." });
 
@@ -244,6 +308,113 @@ app.patch("/api/admin/users/:id/progression", auth, requireAdmin, (req, res) => 
 
   db.prepare("UPDATE accounts SET experience = ? WHERE id = ?").run(experience, account.id);
   res.json({ account: publicAccount(getAccountById(account.id)) });
+});
+
+function removeExpiredBotGames() {
+  const expiration = Date.now() - 2 * 60 * 60 * 1000;
+  for (const [id, game] of botGames) {
+    if (game.createdAt < expiration) botGames.delete(id);
+  }
+}
+
+function botMatchPayload(game) {
+  const history = game.chess.history({ verbose: true });
+  const previousMove = history[history.length - 1];
+  return {
+    gameId: game.id,
+    color: "white",
+    fen: game.chess.fen(),
+    history: game.chess.history(),
+    lastMove: previousMove ? { from: previousMove.from, to: previousMove.to } : null,
+    opponent: { username: "Chess Bot", experience: 0, rank: rankForExperience(0) }
+  };
+}
+
+function botMoveState(game, move) {
+  return {
+    fen: game.chess.fen(),
+    history: game.chess.history(),
+    turn: game.chess.turn(),
+    check: game.chess.isCheck(),
+    move: { from: move.from, to: move.to, san: move.san, flags: move.flags },
+    lastMove: { from: move.from, to: move.to }
+  };
+}
+
+function finishBotGame(game, outcome, reason) {
+  const account = getAccountById(game.userId);
+  const botRank = rankForExperience(account.bot_experience).level;
+  const reward = experienceForResult(outcome, botRank, 1, account.bot_win_streak);
+  db.prepare("UPDATE accounts SET bot_experience = ?, bot_win_streak = ? WHERE id = ?")
+    .run(account.bot_experience + reward.experience, reward.winStreak, account.id);
+  botGames.delete(game.id);
+  return {
+    outcome,
+    reason,
+    experienceGained: reward.experience,
+    account: publicAccount(getAccountById(account.id))
+  };
+}
+
+app.post("/api/bot/matches", auth, (req, res) => {
+  removeExpiredBotGames();
+  const existingGame = [...botGames.values()].find((game) => game.userId === req.account.id);
+  if (existingGame) return res.json(botMatchPayload(existingGame));
+  if (queue.some((entry) => entry.userId === req.account.id) ||
+      [...games.values()].some((game) => !game.finished && game.players[req.account.id])) {
+    return res.status(409).json({ error: "Finish your current game before starting a bot game." });
+  }
+
+  const game = { id: crypto.randomUUID(), userId: req.account.id, chess: new Chess(), createdAt: Date.now() };
+  botGames.set(game.id, game);
+  res.status(201).json(botMatchPayload(game));
+});
+
+app.post("/api/bot/games/:id/move", auth, (req, res) => {
+  removeExpiredBotGames();
+  const game = botGames.get(req.params.id);
+  if (!game || game.userId !== req.account.id) {
+    return res.status(404).json({ error: "Bot game not found. Start a new game." });
+  }
+  if (game.chess.turn() !== "w") {
+    return res.status(409).json({ error: "Wait for the bot to move." });
+  }
+
+  let playerMove;
+  try {
+    const { from, to, promotion } = req.body || {};
+    playerMove = game.chess.move({ from, to, promotion: promotion || "q" });
+  } catch {
+    return res.status(400).json({ error: "Illegal move." });
+  }
+
+  const moves = [botMoveState(game, playerMove)];
+  let result = null;
+  if (game.chess.isCheckmate()) {
+    result = finishBotGame(game, "win", "checkmate");
+  } else if (game.chess.isDraw()) {
+    result = finishBotGame(game, "draw", game.chess.isStalemate() ? "stalemate" : "draw");
+  } else {
+    const legalMoves = game.chess.moves({ verbose: true });
+    const botMove = legalMoves[Math.floor(Math.random() * legalMoves.length)];
+    game.chess.move({ from: botMove.from, to: botMove.to, promotion: botMove.promotion });
+    moves.push(botMoveState(game, botMove));
+    if (game.chess.isCheckmate()) {
+      result = finishBotGame(game, "loss", "checkmate");
+    } else if (game.chess.isDraw()) {
+      result = finishBotGame(game, "draw", game.chess.isStalemate() ? "stalemate" : "draw");
+    }
+  }
+  res.json({ moves, result });
+});
+
+app.post("/api/bot/games/:id/resign", auth, (req, res) => {
+  removeExpiredBotGames();
+  const game = botGames.get(req.params.id);
+  if (!game || game.userId !== req.account.id) {
+    return res.status(404).json({ error: "Bot game not found." });
+  }
+  res.json({ result: finishBotGame(game, "loss", "resignation") });
 });
 
 app.get("/api/friends", auth, (req, res) => {
@@ -427,12 +598,14 @@ io.on("connection", (socket) => {
 
   socket.on("match:join", (options = {}) => {
     const timeControl = options && typeof options === "object" ? options.timeControl ?? 600_000 : 600_000;
+    removeExpiredBotGames();
     if (queue.some((entry) => entry.socketId === socket.id)) return;
     if (![180_000, 600_000].includes(timeControl)) {
       socket.emit("match:error", { error: "Choose a supported time control." });
       return;
     }
     if (queue.some((entry) => entry.userId === account.id) ||
+        [...botGames.values()].some((game) => game.userId === account.id) ||
         [...games.values()].some((game) => !game.finished && game.players[account.id])) {
       socket.emit("match:error", { error: "You already have a match or game in progress." });
       return;

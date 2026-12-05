@@ -35,8 +35,8 @@
     <main>
       <section class="hero">
         <div class="hero-copy">
-          <div class="eyebrow"><span class="eyebrow-rule"></span> ONLINE CHESS</div>
-          <h1>Play chess.<br><span class="headline-accent">Play anyone.</span></h1>
+          <div class="eyebrow"><span class="eyebrow-rule"></span>CHESS ONLINE</div>
+          <h1>Play chess.<br><span class="headline-accent"></span></h1>
           <p>Ranked play, matchmaking, challenge friends.</p>
           <div class="hero-actions">
             <button class="button button-primary" id="play-button">Start Matchmaking <span class="button-arrow">↗</span></button>
@@ -82,9 +82,10 @@
             <div class="match-card">
               <div class="match-card-top"><span class="section-kicker">MATCHMAKING</span><span class="match-pulse"></span></div>
               <div class="match-icon">♞</div>
-              <h3 id="match-title">Find a player.</h3>
-              <p id="match-description">Get matched with an online player near your rank.</p>
-              <button class="button button-primary match-button" id="match-button">Start Matchmaking <span class="button-arrow">↗</span></button>
+              <h3 id="match-title">Choose your opponent.</h3>
+              <p id="match-description">Match online or practice against a bot. Bot rank and EXP are tracked separately.</p>
+              <button class="button button-primary match-button" id="match-button">Find online player <span class="button-arrow">↗</span></button>
+              <button class="button button-outline match-button bot-button" id="bot-button">Play vs bot</button>
               <div class="match-meta"><span id="selected-time-summary">10-minute rapid</span><span>Rank-based matchmaking</span><span>Worldwide player pool</span></div>
             </div>
             <div class="moves-card">
@@ -105,10 +106,18 @@
         </div>
       </section>
     </main>
-    <footer><a class="brand footer-brand" href="#"><span class="brand-mark">♞</span><span class="brand-wordmark">chess<span class="brand-light">online</span><i class="brand-swoosh"></i></span></a><span>ONLINE CHESS · RAPID · BLITZ</span><span>CHESSONLINE <b>♟</b></span></footer>
+    <footer><a class="brand footer-brand" href="#"><span class="brand-mark">♞</span><span class="brand-wordmark">chess<span class="brand-light">online</span><i class="brand-swoosh"></i></span></a><span>ONLINE CHESS · RAPID · BLITZ</span><span>CHESSONLINE <b>♟</b></span><button class="footer-admin hidden" id="admin-footer-open" type="button">Admin controls</button></footer>
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="progress-notification hidden" id="progress-notification" role="status" aria-live="polite">
+    <span class="progress-notification-icon">♞</span>
+    <div class="progress-notification-copy">
+      <div class="progress-notification-heading"><strong id="progress-rank-label">Rank 1</strong><small id="progress-mode-label">ONLINE</small></div>
+      <span id="progress-xp-label">0 / 100 EXP to next rank</span>
+      <div class="progress-notification-track"><i id="progress-xp-progress"></i></div>
+    </div>
+  </div>
   <div class="modal-backdrop hidden" id="modal-backdrop">
     <section class="auth-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <button class="modal-close" id="modal-close" aria-label="Close dialog">×</button>
@@ -128,6 +137,19 @@
       <p class="modal-intro">Add a friend by their ChessOnline username.</p>
       <form id="friend-form"><label for="friend-username">Friend’s username</label><input id="friend-username" name="username" placeholder="e.g. knightowl" required><button class="button button-primary auth-submit">Send friend request <span class="button-arrow">↗</span></button></form>
       <div id="incoming-requests"></div>
+    </section>
+  </div>
+  <div class="modal-backdrop hidden" id="admin-key-modal-backdrop">
+    <section class="auth-modal admin-key-modal" role="dialog" aria-modal="true" aria-labelledby="admin-key-title">
+      <button class="modal-close" id="admin-key-close" aria-label="Close dialog">×</button>
+      <div class="modal-brand">♞</div><div class="eyebrow"><span class="eyebrow-rule"></span> ADMIN ACCESS</div>
+      <h2 id="admin-key-title">Enter the<br><span class="headline-accent">admin key.</span></h2>
+      <p class="modal-intro">Verify your admin key to manage player ranks.</p>
+      <form id="admin-key-form">
+        <label for="admin-access-key">Admin key</label>
+        <input id="admin-access-key" name="key" type="password" autocomplete="current-password" required>
+        <button class="button button-primary auth-submit" id="admin-key-submit" type="submit">Continue <span class="button-arrow">↗</span></button>
+      </form>
     </section>
   </div>
   <div class="modal-backdrop hidden" id="admin-modal-backdrop">

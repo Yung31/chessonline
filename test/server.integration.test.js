@@ -32,11 +32,12 @@ function expectNoEvent(socket, event, timeout) {
   });
 }
 
-async function request(base, route, token, body, method) {
+async function request(base, route, token, body, method, adminKey) {
   const response = await fetch(`${base}${route}`, {
     method: method || (body === undefined ? "GET" : "POST"),
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(adminKey ? { "X-Admin-Key": adminKey } : {}),
       ...(body === undefined ? {} : { "Content-Type": "application/json" })
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
@@ -106,7 +107,8 @@ test("accounts, friend requests, and authoritative online game flow work togethe
       ...process.env,
       JWT_SECRET: crypto.randomBytes(48).toString("hex"),
       DATABASE_PATH: databasePath,
-      CLIENT_ORIGIN: "https://chessonline.example.github.io",
+      CLIENT_ORIGIN: "https://chessonline.example.github.io,https://chessonline-backend.onrender.com",
+      ADMIN_ACCESS_KEY: "test-admin-access-key",
       ADMIN_USERNAME: "owner",
       PORT: "0"
     },
@@ -120,23 +122,36 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     const healthResponse = await fetch(`${base}/api/health`, { headers: { Origin: allowedOrigin } });
     assert.equal(healthResponse.status, 200);
     assert.equal(healthResponse.headers.get("access-control-allow-origin"), allowedOrigin);
+    const renderOrigin = "https://chessonline-backend.onrender.com";
+    const renderOriginResponse = await fetch(`${base}/api/health`, { headers: { Origin: renderOrigin } });
+    assert.equal(renderOriginResponse.status, 200);
+    assert.equal(renderOriginResponse.headers.get("access-control-allow-origin"), renderOrigin);
     const preflightResponse = await fetch(`${base}/api/auth/register`, {
       method: "OPTIONS",
       headers: {
         Origin: allowedOrigin,
         "Access-Control-Request-Method": "POST",
-        "Access-Control-Request-Headers": "authorization,content-type"
+        "Access-Control-Request-Headers": "authorization,content-type,x-admin-key"
       }
     });
     assert.equal(preflightResponse.status, 204);
     assert.equal(preflightResponse.headers.get("access-control-allow-origin"), allowedOrigin);
     assert.match(preflightResponse.headers.get("access-control-allow-methods"), /\bPATCH\b/);
+    assert.match(preflightResponse.headers.get("access-control-allow-headers"), /X-Admin-Key/i);
     const homeResponse = await fetch(base);
     assert.equal(homeResponse.status, 200);
     assert.match(await homeResponse.text(), /<script type="module" src="\.\/app\.js"><\/script>/);
     assert.equal((await fetch(`${base}/app.js`)).status, 200);
+    const sameOrigin = new URL(base);
+    sameOrigin.protocol = "https:";
+    const sameOriginAppResponse = await fetch(`${base}/app.js`, {
+      headers: { Origin: sameOrigin.origin, "X-Forwarded-Proto": "https" }
+    });
+    assert.equal(sameOriginAppResponse.status, 200);
+    assert.equal(sameOriginAppResponse.headers.get("access-control-allow-origin"), sameOrigin.origin);
     assert.equal((await fetch(`${base}/config.js`)).status, 200);
     assert.equal((await fetch(`${base}/styles.css`)).status, 200);
+    assert.equal((await fetch(`${base}/vendor/chess.js`)).status, 200);
     assert.equal((await fetch(`${base}/server.js`)).status, 404);
     assert.equal((await fetch(`${base}/package.json`)).status, 404);
     assert.equal((await fetch(`${base}/data/chessonline.sqlite`)).status, 404);
@@ -159,6 +174,8 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     assert.equal(Object.hasOwn(alice.data.account, "rating"), false);
     assert.equal(alice.data.account.experience, 0);
     assert.equal(alice.data.account.rank.level, 1);
+    assert.equal(alice.data.account.botExperience, 0);
+    assert.equal(alice.data.account.botRank.level, 1);
     assert.equal((await fetch(`${base}/ranks/MCC_-_Rank_1.webp`)).status, 200);
     assert.equal((await request(base, "/api/auth/register", null, { username: `alice_${suffix}`, password: "another-password" })).status, 409);
 
@@ -231,9 +248,62 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     ]);
     assert.equal(aliceProfile.data.account.experience, aliceGame.color === "white" ? 15 : 30);
     assert.equal(bobProfile.data.account.experience, bobGame.color === "white" ? 15 : 30);
+    const botMatch = await request(base, "/api/bot/matches", alice.data.token, {});
+    assert.equal(botMatch.status, 201);
+    assert.equal(botMatch.data.opponent.username, "Chess Bot");
+    const invalidBotMove = await request(
+      base,
+      `/api/bot/games/${botMatch.data.gameId}/move`,
+      alice.data.token,
+      { from: "e2", to: "e5" }
+    );
+    assert.equal(invalidBotMove.status, 400);
+    const botMove = await request(
+      base,
+      `/api/bot/games/${botMatch.data.gameId}/move`,
+      alice.data.token,
+      { from: "e2", to: "e4" }
+    );
+    assert.equal(botMove.status, 200);
+    assert.equal(botMove.data.moves.length, 2);
+    assert.deepEqual(botMove.data.moves[0].history, ["e4"]);
+    assert.equal(botMove.data.moves[1].history.length, 2);
+    assert.equal((await request(base, "/api/bot/matches", bob.data.token, {})).status, 201);
+    const botResignation = await request(
+      base,
+      `/api/bot/games/${botMatch.data.gameId}/resign`,
+      alice.data.token,
+      {}
+    );
+    assert.equal(botResignation.data.result.outcome, "loss");
+    assert.equal(botResignation.data.result.account.botExperience, 15);
+    const afterBotMatch = await request(base, "/api/me", alice.data.token);
+    assert.equal(afterBotMatch.data.account.experience, aliceProfile.data.account.experience);
+    assert.equal(afterBotMatch.data.account.botExperience, 15);
+
     assert.equal((await request(base, "/api/admin/users", alice.data.token)).status, 403);
     assert.equal((await request(base, "/api/admin/users")).status, 401);
-    const adminUsers = await request(base, "/api/admin/users", owner.data.token);
+    assert.equal((await request(base, "/api/admin/users", owner.data.token)).status, 403);
+    assert.equal((await request(
+      base,
+      "/api/admin/verify-key",
+      owner.data.token,
+      { key: "incorrect" }
+    )).status, 403);
+    assert.equal((await request(
+      base,
+      "/api/admin/verify-key",
+      alice.data.token,
+      { key: "test-admin-access-key" }
+    )).status, 403);
+    assert.equal((await request(
+      base,
+      "/api/admin/verify-key",
+      owner.data.token,
+      { key: "test-admin-access-key" }
+    )).data.verified, true);
+    const adminKey = "test-admin-access-key";
+    const adminUsers = await request(base, "/api/admin/users", owner.data.token, undefined, "GET", adminKey);
     assert.equal(adminUsers.status, 200);
     assert.equal(adminUsers.data.users.length, 3);
     const setRank = await request(
@@ -241,7 +311,8 @@ test("accounts, friend requests, and authoritative online game flow work togethe
       `/api/admin/users/${bob.data.account.id}/progression`,
       owner.data.token,
       { rank: 2 },
-      "PATCH"
+      "PATCH",
+      adminKey
     );
     assert.equal(setRank.data.account.rank.level, 2);
     assert.equal(setRank.data.account.experience, 100);
@@ -250,7 +321,8 @@ test("accounts, friend requests, and authoritative online game flow work togethe
       `/api/admin/users/${bob.data.account.id}/progression`,
       owner.data.token,
       { experience: 0 },
-      "PATCH"
+      "PATCH",
+      adminKey
     );
     assert.equal(setExperience.data.account.rank.level, 1);
     assert.equal(setExperience.data.account.experience, 0);
@@ -259,7 +331,8 @@ test("accounts, friend requests, and authoritative online game flow work togethe
       `/api/admin/users/${bob.data.account.id}/progression`,
       owner.data.token,
       { rank: 51 },
-      "PATCH"
+      "PATCH",
+      adminKey
     )).status, 400);
   } finally {
     clients.forEach((client) => client.disconnect());

@@ -1,4 +1,4 @@
-import { Chess } from "https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm";
+import { Chess } from "./vendor/chess.js";
 
 const API_URL = window.CHESS_API_URL || window.location.origin;
 const PIECES = {
@@ -8,10 +8,13 @@ const PIECES = {
 const $ = (selector) => document.querySelector(selector);
 const state = {
   token: localStorage.getItem("chessonline-token"),
+  adminKey: null,
   account: null,
   socket: null,
   chess: null,
   gameId: null,
+  mode: "online",
+  progressMode: "online",
   color: "white",
   opponent: null,
   orientation: "white",
@@ -25,6 +28,7 @@ const state = {
   authMode: "register",
   friends: [],
   adminUsers: [],
+  botAfterAuth: false,
   queueAfterAuth: false,
   timeControl: 600_000
 };
@@ -44,6 +48,7 @@ function toast(message) {
 async function api(path, options = {}) {
   const headers = { "Content-Type": "application/json", ...options.headers };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  if (state.adminKey) headers["X-Admin-Key"] = state.adminKey;
   const response = await fetch(`${API_URL}${path}`, { ...options, headers });
   if (response.status === 204) return null;
   const payload = await response.json().catch(() => ({}));
@@ -62,13 +67,24 @@ function setFriendModal(open) {
 }
 
 function setAdminModal(open) {
-  if (open && state.account?.isAdmin !== true) return;
-  $("#admin-modal-backdrop").classList.toggle("hidden", !open);
-  if (open) {
-    $("#admin-search").value = "";
-    $("#admin-users").textContent = "Loading accounts…";
-    loadAdminUsers().catch((error) => toast(error.message));
+  if (!open) {
+    $("#admin-modal-backdrop").classList.add("hidden");
+    $("#admin-key-modal-backdrop").classList.add("hidden");
+    $("#admin-access-key").value = "";
+    state.adminKey = null;
+    return;
   }
+  if (state.account?.isAdmin !== true) return;
+  if (!state.adminKey) {
+    $("#admin-key-modal-backdrop").classList.remove("hidden");
+    setTimeout(() => $("#admin-access-key").focus(), 0);
+    return;
+  }
+  $("#admin-key-modal-backdrop").classList.add("hidden");
+  $("#admin-modal-backdrop").classList.toggle("hidden", !open);
+  $("#admin-search").value = "";
+  $("#admin-users").textContent = "Loading accounts…";
+  loadAdminUsers().catch((error) => toast(error.message));
 }
 
 async function loadAdminUsers() {
@@ -162,8 +178,56 @@ function renderHeroBoard() {
   }));
 }
 
-function renderBoard() {
+function animatePieceMove(sourceSnapshot, destinationPiece) {
+  if (!sourceSnapshot || !destinationPiece || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    return Promise.resolve();
+  }
+  const { glyph, rect: sourceRect, fontSize } = sourceSnapshot;
+  const destinationRect = destinationPiece.getBoundingClientRect();
+  const flight = glyph;
+  flight.classList.add("piece-flight");
+  flight.setAttribute("aria-hidden", "true");
+  Object.assign(flight.style, {
+    left: `${sourceRect.left}px`,
+    top: `${sourceRect.top}px`,
+    width: `${sourceRect.width}px`,
+    height: `${sourceRect.height}px`,
+    fontSize,
+    transform: "translate(0, 0)"
+  });
+  destinationPiece.classList.add("piece-in-flight");
+  document.body.append(flight);
+  return new Promise((resolve) => {
+    let finished = false;
+    const cleanup = () => {
+      if (finished) return;
+      finished = true;
+      destinationPiece.classList.remove("piece-in-flight");
+      flight.remove();
+      resolve();
+    };
+    flight.addEventListener("transitionend", cleanup, { once: true });
+    requestAnimationFrame(() => {
+      flight.style.transform = `translate(${destinationRect.left - sourceRect.left}px, ${destinationRect.top - sourceRect.top}px)`;
+    });
+    setTimeout(cleanup, 300);
+  });
+}
+
+function renderBoard({ animateMove } = {}) {
   if (!state.chess) return;
+  const sourceElement = animateMove
+    ? boardElement.querySelector(`[data-square="${animateMove.from}"] .piece`)
+    : null;
+  const sourceSnapshot = sourceElement ? (() => {
+    const glyph = sourceElement.cloneNode(true);
+    glyph.classList.remove("piece-in-flight");
+    return {
+      glyph,
+      rect: sourceElement.getBoundingClientRect(),
+      fontSize: window.getComputedStyle(sourceElement).fontSize
+    };
+  })() : null;
   const ranks = state.orientation === "white" ? [8, 7, 6, 5, 4, 3, 2, 1] : [1, 2, 3, 4, 5, 6, 7, 8];
   const files = state.orientation === "white" ? ["a", "b", "c", "d", "e", "f", "g", "h"] : ["h", "g", "f", "e", "d", "c", "b", "a"];
   const board = state.chess.board();
@@ -215,6 +279,9 @@ function renderBoard() {
     });
     boardElement.append(square);
   }));
+  if (!animateMove) return Promise.resolve();
+  const destinationPiece = boardElement.querySelector(`[data-square="${animateMove.to}"] .piece`);
+  return animatePieceMove(sourceSnapshot, destinationPiece);
 }
 
 function selectSquare(square) {
@@ -236,7 +303,7 @@ function selectSquare(square) {
 }
 
 function requestMove(from, to) {
-  if (!state.socket || !state.gameId || state.pendingMove) return;
+  if (!state.gameId || state.pendingMove || (state.mode !== "bot" && !state.socket)) return;
   const movingPiece = state.chess.get(from);
   let promotion;
   if (movingPiece?.type === "p" && (to.endsWith("8") || to.endsWith("1"))) {
@@ -251,9 +318,111 @@ function requestMove(from, to) {
   state.pendingMove = true;
   state.selected = null;
   state.legal = [];
+  renderBoard();
+  if (state.mode === "bot") {
+    playBotMove(from, to, promotion);
+    return;
+  }
   state.socket.emit("game:move", { gameId: state.gameId, from, to, promotion });
   setTimeout(() => { state.pendingMove = false; }, 1200);
-  renderBoard();
+}
+
+async function playBotMove(from, to, promotion) {
+  try {
+    const response = await api(`/api/bot/games/${encodeURIComponent(state.gameId)}/move`, {
+      method: "POST",
+      body: JSON.stringify({ from, to, promotion })
+    });
+    for (const moveState of response.moves) {
+      state.chess.load(moveState.fen);
+      state.lastMove = moveState.lastMove;
+      state.moveHistory = moveState.history;
+      state.selected = null;
+      state.legal = [];
+      await renderBoard({ animateMove: moveState.move });
+      renderMoves();
+      const myTurn = moveState.turn === "w";
+      $("#board-hint").textContent = moveState.check
+        ? (myTurn ? "You’re in check. Find a safe move." : "Check — the bot must respond.")
+        : myTurn ? "Your move." : "The bot is thinking…";
+    }
+    state.pendingMove = false;
+    if (response.result) finishBotGame(response.result);
+  } catch (error) {
+    state.pendingMove = false;
+    toast(error.message);
+    renderBoard();
+  }
+}
+
+function finishBotGame(result) {
+  const previousRank = state.account.botRank.level;
+  state.account = { ...state.account, ...result.account };
+  state.gameId = null;
+  state.mode = "online";
+  state.progressMode = "bot";
+  state.pendingMove = false;
+  $("#match-title").textContent = result.outcome === "win" ? "You beat the bot!" : result.outcome === "draw" ? "Draw game." : "Bot game over.";
+  $("#match-description").textContent = `${result.reason} · +${result.experienceGained} Bot EXP`;
+  $("#match-button").disabled = false;
+  $("#match-button").innerHTML = 'Find online player <span class="button-arrow">↗</span>';
+  $("#bot-button").disabled = false;
+  $("#bot-button").textContent = "Play vs bot";
+  $("#resign-button").disabled = true;
+  $("#board-hint").textContent = result.outcome === "win" ? "You won against the bot." : result.outcome === "draw" ? "The game is a draw." : "The bot won this game.";
+  setGameStatus(`BOT GAME · ${result.outcome.toUpperCase()}`);
+  updatePlayerBars();
+  updateTimeControl();
+  const rankUp = state.account.botRank.level > previousRank;
+  toast(`${result.outcome === "win" ? "You beat the bot!" : result.outcome === "draw" ? "Draw game." : "Bot game over."} +${result.experienceGained} Bot EXP${rankUp ? ` · Bot Rank ${state.account.botRank.level}` : ""}`);
+}
+
+async function startBotGame() {
+  if (!state.account) {
+    state.botAfterAuth = true;
+    return setAuthModal(true);
+  }
+  if (state.gameId || state.queuedAt) return toast("Finish or leave your current game before starting a bot game.");
+  const button = $("#bot-button");
+  button.disabled = true;
+  try {
+    const match = await api("/api/bot/matches", { method: "POST", body: "{}" });
+    state.gameId = match.gameId;
+    state.mode = "bot";
+    state.progressMode = "bot";
+    state.color = match.color;
+    state.orientation = match.color;
+    state.opponent = match.opponent;
+    state.chess = new Chess(match.fen);
+    state.lastMove = match.lastMove;
+    state.moveHistory = match.history;
+    state.pendingMove = false;
+    state.selected = null;
+    state.legal = [];
+    boardElement.classList.remove("board-flipped");
+    overlay.classList.add("hidden");
+    $("#match-title").textContent = "Playing Chess Bot.";
+    $("#match-description").textContent = `Bot Rank ${state.account.botRank.level} · Separate bot progression`;
+    $("#match-button").disabled = true;
+    $("#match-button").textContent = "Bot game in progress";
+    button.textContent = "Bot game in progress";
+    $("#resign-button").disabled = false;
+    $("#your-clock").textContent = "∞";
+    $("#opponent-clock").textContent = "∞";
+    const meta = document.querySelectorAll(".match-meta span");
+    meta[1].textContent = "Separate bot rank & EXP";
+    meta[2].textContent = "Casual chess bot";
+    $("#board-hint").textContent = "Your move.";
+    updatePlayerBars();
+    renderBoard(match.lastMove ? { animateMove: match.lastMove } : {});
+    renderMoves();
+    setGameStatus("BOT GAME IN PROGRESS", true);
+    updateTimeControl();
+    $("#play-area").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (error) {
+    button.disabled = false;
+    toast(error.message);
+  }
 }
 
 function setClock(element, milliseconds) {
@@ -271,16 +440,22 @@ function updateClocks(clocks) {
 
 function updatePlayerBars() {
   $("#your-name").textContent = state.account?.username || "Guest";
-  $("#your-exp").textContent = state.account ? `${state.account.experience.toLocaleString()} EXP` : "Ranked play";
+  const botProgress = state.progressMode === "bot";
+  const experience = botProgress ? state.account?.botExperience : state.account?.experience;
+  const rank = botProgress ? state.account?.botRank : state.account?.rank;
+  $("#your-exp").textContent = state.account
+    ? `${experience.toLocaleString()} ${botProgress ? "BOT " : ""}EXP`
+    : "Ranked play";
   $("#your-avatar").textContent = state.account?.username.slice(0, 1).toUpperCase() || "G";
   $("#your-label").textContent = state.gameId ? `${state.color === "white" ? "White" : "Black"} · You` : "Your account";
   $("#opponent-name").textContent = state.opponent?.username || "Opponent";
   $("#opponent-exp").textContent = state.opponent ? `${state.opponent.experience.toLocaleString()} EXP` : "Player rank";
   $("#opponent-avatar").textContent = state.opponent?.username.slice(0, 1).toUpperCase() || "—";
   $("#opponent-label").textContent = state.opponent ? `${state.color === "white" ? "Black" : "White"} · Opponent` : "Waiting for a match";
-  updateRankBadge("your", state.account);
+  updateRankBadge("your", state.account ? { ...state.account, rank } : null);
   updateRankBadge("opponent", state.opponent);
   updateProfileRank();
+  updateProgressNotification();
 }
 
 function updateRankBadge(prefix, account) {
@@ -317,6 +492,24 @@ function updateProfileRank() {
   $("#account-button").setAttribute("aria-label", title);
 }
 
+function updateProgressNotification() {
+  const notification = $("#progress-notification");
+  if (!state.account) {
+    notification.classList.add("hidden");
+    return;
+  }
+  const botProgress = state.progressMode === "bot";
+  const experience = botProgress ? state.account.botExperience : state.account.experience;
+  const rank = botProgress ? state.account.botRank : state.account.rank;
+  $("#progress-rank-label").textContent = rank.name;
+  $("#progress-mode-label").textContent = botProgress ? "BOT RANK" : "ONLINE RANK";
+  $("#progress-xp-label").textContent = rank.maxed
+    ? `${experience.toLocaleString()} EXP · MAX RANK`
+    : `${rank.currentXp.toLocaleString()} / ${rank.xpToNext.toLocaleString()} EXP to next rank`;
+  $("#progress-xp-progress").style.width = `${rank.progress}%`;
+  notification.classList.remove("hidden");
+}
+
 function updateTimeControl() {
   document.querySelectorAll(".time-option").forEach((option) => {
     const active = Number(option.dataset.timeControl) === state.timeControl;
@@ -339,7 +532,8 @@ function setGameStatus(message, active = false) {
 
 function renderMoves() {
   const history = state.moveHistory;
-  $("#move-count").textContent = `${Math.ceil(history.length / 2)} ${history.length === 2 ? "MOVE" : "MOVES"}`;
+  const moveCount = Math.ceil(history.length / 2);
+  $("#move-count").textContent = `${moveCount} ${moveCount === 1 ? "MOVE" : "MOVES"}`;
   const list = $("#moves-list");
   list.replaceChildren();
   if (!history.length) {
@@ -367,10 +561,28 @@ function renderMoves() {
 
 function setMatchmaking(queued) {
   const button = $("#match-button");
-  button.disabled = false;
-  button.innerHTML = queued ? '<span>×</span> Cancel search' : 'Find a match <span class="button-arrow">↗</span>';
-  $("#match-title").textContent = queued ? "Searching for a player." : "Find a player.";
-  $("#match-description").textContent = queued ? "Looking for a player in your rank…" : "Get matched with an online player near your rank.";
+  const botButton = $("#bot-button");
+  button.disabled = !!state.gameId;
+  button.innerHTML = queued
+    ? '<span>×</span> Cancel search'
+    : state.gameId
+      ? state.mode === "bot" ? "Bot game in progress" : "Game in progress"
+      : 'Find online player <span class="button-arrow">↗</span>';
+  botButton.disabled = queued || !!state.gameId;
+  if (!queued && !state.gameId) {
+    $("#match-title").textContent = "Choose your opponent.";
+    $("#match-description").textContent = "Match online or practice against a bot. Bot rank and EXP are tracked separately.";
+    const meta = document.querySelectorAll(".match-meta span");
+    meta[1].textContent = "Rank-based matchmaking";
+    meta[2].textContent = "Worldwide player pool";
+  } else {
+    $("#match-title").textContent = queued
+      ? "Searching for a player."
+      : state.mode === "bot" ? "Playing Chess Bot." : "Game in progress.";
+    $("#match-description").textContent = queued
+      ? "Looking for a player in your rank…"
+      : state.mode === "bot" ? `Bot Rank ${state.account?.botRank.level || 1} · Separate bot progression` : "Finish your current game before matchmaking.";
+  }
   if (queued) {
     state.queuedAt = Date.now();
     state.queueTimer = setInterval(() => {
@@ -387,6 +599,7 @@ function setMatchmaking(queued) {
 
 function resetGame() {
   state.gameId = null;
+  state.mode = "online";
   state.chess = new Chess();
   state.opponent = null;
   state.pendingMove = false;
@@ -425,6 +638,13 @@ function setUpSocket() {
     state.queueTimer = null;
     state.queuedAt = null;
     state.gameId = match.gameId;
+    state.mode = "online";
+    state.progressMode = "online";
+    $("#bot-button").disabled = true;
+    $("#bot-button").textContent = "Play vs bot";
+    const meta = document.querySelectorAll(".match-meta span");
+    meta[1].textContent = "Rank-based matchmaking";
+    meta[2].textContent = "Worldwide player pool";
     state.color = match.color;
     state.orientation = match.color;
     state.opponent = match.opponent;
@@ -452,6 +672,8 @@ function setUpSocket() {
   });
   state.socket.on("game:resume", (gameState) => {
     state.gameId = gameState.gameId;
+    state.mode = "online";
+    state.progressMode = "online";
     state.color = gameState.color;
     state.timeControl = gameState.timeControl;
     state.orientation = gameState.color;
@@ -484,7 +706,7 @@ function setUpSocket() {
     state.pendingMove = false;
     state.selected = null;
     state.legal = [];
-    renderBoard();
+    renderBoard({ animateMove: gameState.move || gameState.lastMove });
     renderMoves();
     updateClocks(gameState.clocks);
     const myTurn = gameState.turn === (state.color === "white" ? "w" : "b");
@@ -527,6 +749,11 @@ function setUpSocket() {
     const rankUp = previousRank !== undefined && updatedAccount.rank.level > previousRank;
     toast(`${headline} +${updatedAccount.experienceGained} EXP${rankUp ? ` · Rank ${updatedAccount.rank.level}` : ""}`);
     state.gameId = null;
+    $("#bot-button").disabled = false;
+    $("#bot-button").textContent = "Play vs bot";
+    const meta = document.querySelectorAll(".match-meta span");
+    meta[1].textContent = "Rank-based matchmaking";
+    meta[2].textContent = "Worldwide player pool";
     updateTimeControl();
   });
   state.socket.on("presence:update", ({ id, online }) => {
@@ -637,13 +864,17 @@ async function authenticate(event) {
     setAuthModal(false);
     $("#open-auth").classList.add("hidden");
     $("#admin-open").classList.toggle("hidden", !state.account.isAdmin);
+    $("#admin-footer-open").classList.toggle("hidden", !state.account.isAdmin);
     $("#account-button").textContent = state.account.username.slice(0, 1).toUpperCase();
     $("#account-button").classList.remove("hidden");
     updatePlayerBars();
     setUpSocket();
     await loadFriends();
     toast(`Welcome${state.authMode === "register" ? " to ChessOnline" : " back"}, ${state.account.username}.`);
-    if (state.queueAfterAuth) {
+    if (state.botAfterAuth) {
+      state.botAfterAuth = false;
+      startBotGame();
+    } else if (state.queueAfterAuth) {
       state.queueAfterAuth = false;
       startQueue();
     }
@@ -652,12 +883,37 @@ async function authenticate(event) {
   } finally { button.disabled = false; }
 }
 
+async function verifyAdminKey(event) {
+  event.preventDefault();
+  const formElement = event.currentTarget;
+  const form = new FormData(formElement);
+  const key = String(form.get("key") || "");
+  const button = $("#admin-key-submit");
+  button.disabled = true;
+  try {
+    await api("/api/admin/verify-key", {
+      method: "POST",
+      body: JSON.stringify({ key })
+    });
+    state.adminKey = key;
+    formElement.reset();
+    setAdminModal(true);
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function startQueue() {
   if (!state.account) {
     state.queueAfterAuth = true;
     return setAuthModal(true);
   }
   if (state.gameId) return toast("Finish your current game before matchmaking again.");
+  state.mode = "online";
+  state.progressMode = "online";
+  updatePlayerBars();
   if (state.socket?.connected) {
     state.socket.emit("match:join", { timeControl: state.timeControl });
     setMatchmaking(true);
@@ -700,11 +956,23 @@ $("#add-friend-open").addEventListener("click", () => state.account ? setFriendM
 $("#friend-modal-close").addEventListener("click", () => setFriendModal(false));
 $("#friend-modal-backdrop").addEventListener("click", (event) => { if (event.target === $("#friend-modal-backdrop")) setFriendModal(false); });
 $("#admin-open").addEventListener("click", () => setAdminModal(true));
+$("#admin-footer-open").addEventListener("click", () => setAdminModal(true));
 $("#admin-modal-close").addEventListener("click", () => setAdminModal(false));
 $("#admin-modal-backdrop").addEventListener("click", (event) => {
   if (event.target === $("#admin-modal-backdrop")) setAdminModal(false);
 });
 $("#admin-search").addEventListener("input", renderAdminUsers);
+$("#admin-key-form").addEventListener("submit", verifyAdminKey);
+$("#admin-key-close").addEventListener("click", () => {
+  $("#admin-key-modal-backdrop").classList.add("hidden");
+  $("#admin-access-key").value = "";
+});
+$("#admin-key-modal-backdrop").addEventListener("click", (event) => {
+  if (event.target === $("#admin-key-modal-backdrop")) {
+    $("#admin-key-modal-backdrop").classList.add("hidden");
+    $("#admin-access-key").value = "";
+  }
+});
 $("#admin-users").addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-admin-action]");
   if (!button) return;
@@ -760,8 +1028,20 @@ $("#flip-board").addEventListener("click", () => {
   renderBoard();
 });
 $("#resign-button").addEventListener("click", () => {
-  if (state.gameId && confirm("Resign this game? Your opponent will win.")) state.socket?.emit("game:resign", { gameId: state.gameId });
+  if (!state.gameId || !confirm("Resign this game? Your opponent will win.")) return;
+  if (state.mode === "bot") {
+    $("#resign-button").disabled = true;
+    api(`/api/bot/games/${encodeURIComponent(state.gameId)}/resign`, { method: "POST" })
+      .then(({ result }) => finishBotGame(result))
+      .catch((error) => {
+        $("#resign-button").disabled = false;
+        toast(error.message);
+      });
+    return;
+  }
+  state.socket?.emit("game:resign", { gameId: state.gameId });
 });
+$("#bot-button").addEventListener("click", startBotGame);
 $("#account-button").addEventListener("click", () => {
   if (!confirm("Sign out of ChessOnline?")) return;
   state.socket?.disconnect();
@@ -770,11 +1050,16 @@ $("#account-button").addEventListener("click", () => {
   state.account = null;
   state.friends = [];
   state.adminUsers = [];
+  state.botAfterAuth = false;
+  state.queueAfterAuth = false;
   state.gameId = null;
   localStorage.removeItem("chessonline-token");
   $("#account-button").classList.add("hidden");
   $("#admin-open").classList.add("hidden");
+  $("#admin-footer-open").classList.add("hidden");
   $("#open-auth").classList.remove("hidden");
+  state.adminKey = null;
+  state.progressMode = "online";
   setMatchmaking(false);
   resetGame();
   renderFriends();
@@ -798,6 +1083,7 @@ if (state.token) {
     state.account = account;
     $("#open-auth").classList.add("hidden");
     $("#admin-open").classList.toggle("hidden", !account.isAdmin);
+    $("#admin-footer-open").classList.toggle("hidden", !account.isAdmin);
     $("#account-button").textContent = account.username.slice(0, 1).toUpperCase();
     $("#account-button").classList.remove("hidden");
     updatePlayerBars();

@@ -26,7 +26,8 @@ a { color: inherit; text-decoration: none; }
 
 .topbar { height: 76px; display: flex; align-items: center; justify-content: space-between; padding: 0 8%; border-bottom: 1px solid var(--line); background: #050505; }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 800; letter-spacing: -.8px; }
-.brand-mark { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid #444; border-radius: 8px; background: #151515; color: var(--green); font-size: 22px; }
+.brand-mark { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid #444; border-radius: 8px; background: #151515; color: var(--green); font-size: 22px; transition: transform .2s ease, border-color .2s ease, background .2s ease; }
+.brand:hover .brand-mark { transform: translateY(-2px); border-color: #667d4d; background: #20271b; }
 .brand-wordmark { position: relative; padding-bottom: 5px; }
 .brand-light { color: #b1b1b1; font-weight: 500; }
 .brand-swoosh { position: absolute; left: 2px; right: 0; bottom: 0; height: 5px; border-bottom: 2px solid var(--green); border-radius: 0 0 60% 35%; transform: rotate(-3deg); }
@@ -45,7 +46,7 @@ a { color: inherit; text-decoration: none; }
 .profile-xp-track { height: 3px; margin-top: 4px; overflow: hidden; border-radius: 3px; background: #303030; }
 .profile-xp-track i { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--green); transition: width .25s ease; }
 .live-dot, .note-online, .caption-dot, .match-pulse, .status-dot, .friend-presence i { width: 7px; height: 7px; display: inline-block; border-radius: 50%; background: var(--green); }
-.button { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 17px; border: 1px solid transparent; border-radius: 5px; cursor: pointer; font-size: 12px; font-weight: 800; transition: background .16s ease, border-color .16s ease; }
+.button { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 17px; border: 1px solid transparent; border-radius: 5px; cursor: pointer; font-size: 12px; font-weight: 800; transition: background .16s ease, border-color .16s ease, transform .16s ease, box-shadow .16s ease; }
 .button:focus-visible, .text-button:focus-visible, .icon-button:focus-visible, .time-option:focus-visible, .square:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
 .button-primary { background: var(--green); color: #10150b; }
 .button-primary:hover { background: #d0ed9b; }
@@ -111,7 +112,9 @@ a { color: inherit; text-decoration: none; }
 .live-board-wrap { position: relative; aspect-ratio: 1; background: #222; }
 .live-board { position: absolute; inset: 0; grid-template-rows: repeat(8, 1fr); border: 5px solid #222; border-radius: 0; box-shadow: none; touch-action: manipulation; }
 .square { position: relative; display: grid; place-items: center; padding: 0; border: 0; cursor: pointer; }
-.square .piece { z-index: 1; font-size: clamp(26px, 4.8vw, 54px); transition: transform .12s ease; }
+.square .piece { z-index: 1; font-size: clamp(26px, 4.8vw, 54px); transition: transform .12s ease, opacity .12s ease; }
+.piece-flight { z-index: 21; display: grid; place-items: center; margin: 0; pointer-events: none; transition: transform .24s cubic-bezier(.2,.8,.2,1); }
+.piece-in-flight { opacity: 0 !important; }
 .square:hover .piece { transform: scale(1.06); }
 .square.last-move { background-image: linear-gradient(#e9dc4684, #e9dc4684); }
 .square.selected { background-image: linear-gradient(#b8db797a, #b8db797a); }
@@ -141,6 +144,7 @@ a { color: inherit; text-decoration: none; }
 .match-card h3 { margin: 12px 0 5px; font-size: 18px; font-weight: 800; }
 .match-card > p { min-height: 35px; margin: 0; color: #aaa; font-size: 11px; line-height: 1.6; }
 .match-button { width: 100%; margin-top: 14px; }
+.bot-button { margin-top: 8px; }
 .match-meta { display: grid; gap: 8px; margin-top: 15px; padding-top: 13px; border-top: 1px solid var(--line); color: #aaa; font-size: 10px; }
 .moves-card { display: flex; flex: 1; min-height: 225px; flex-direction: column; }
 .moves-header { display: flex; justify-content: space-between; padding: 14px 15px; border-bottom: 1px solid var(--line); }
@@ -149,7 +153,7 @@ a { color: inherit; text-decoration: none; }
 .empty-moves { display: grid; height: 100%; min-height: 120px; align-content: center; justify-items: center; color: #999; text-align: center; }
 .empty-moves > span { color: #687560; font-size: 26px; }
 .empty-moves p { margin: 7px 0 0; font-size: 10px; line-height: 1.6; }
-.move-row { display: grid; grid-template-columns: 38px 1fr 1fr; padding: 6px 4px; border-radius: 4px; color: #e0e0e0; font: 12px "IBM Plex Mono", monospace; }
+.move-row { display: grid; grid-template-columns: 38px 1fr 1fr; padding: 6px 4px; border-radius: 4px; color: #e0e0e0; font: 12px "IBM Plex Mono", monospace; animation: move-in .2s ease both; }
 .move-row:nth-child(even) { background: #1d1d1d; }
 .move-number { color: #909090; }
 .game-status { display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 13px; border-top: 1px solid var(--line); color: #aaa; font-size: 8px; }
@@ -185,6 +189,8 @@ a { color: inherit; text-decoration: none; }
 .friend-presence.online i { background: var(--green); }
 .friends-foot { display: flex; width: 100%; justify-content: space-between; padding: 12px 14px; border: 0; background: transparent; color: #ccc; cursor: pointer; font-size: 10px; text-align: left; }
 .friends-foot span { color: var(--green); }
+.footer-admin { padding: 8px 12px; border: 1px solid #444; border-radius: 5px; background: transparent; color: var(--green); cursor: pointer; font-size: 10px; font-weight: 700; transition: background .16s ease, border-color .16s ease, transform .16s ease; }
+.footer-admin:hover { border-color: var(--green); background: #1b2416; }
 .outgoing-note { margin: 8px 14px; color: #aaa; font: 8px "IBM Plex Mono", monospace; }
 .incoming-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; color: #ddd; font-size: 11px; }
 .accept-button { color: var(--green); }
@@ -194,8 +200,8 @@ footer > span { font-size: 8px; }
 footer > span b { padding-left: 4px; color: var(--green); }
 .footer-brand { font-size: 14px; }
 .footer-brand .brand-mark { width: 27px; height: 27px; border-radius: 7px; font-size: 17px; }
-.modal-backdrop { position: fixed; z-index: 10; inset: 0; display: grid; place-items: center; overflow-y: auto; padding: 20px; background: #000d; backdrop-filter: blur(5px); }
-.auth-modal { position: relative; width: min(100%, 410px); padding: 31px 35px 26px; border: 1px solid #383838; border-radius: 8px; background: #141414; }
+.modal-backdrop { position: fixed; z-index: 10; inset: 0; display: grid; place-items: center; overflow-y: auto; padding: 20px; background: #000d; backdrop-filter: blur(5px); animation: backdrop-in .18s ease both; }
+.auth-modal { position: relative; width: min(100%, 410px); padding: 31px 35px 26px; border: 1px solid #383838; border-radius: 8px; background: #141414; animation: modal-in .22s cubic-bezier(.2,.8,.2,1) both; }
 .modal-close { position: absolute; top: 12px; right: 14px; border: 0; background: none; color: #aaa; cursor: pointer; font-size: 24px; }
 .modal-brand { margin-bottom: 15px; color: var(--green); font-size: 29px; }
 .auth-modal h2 { margin: 12px 0 9px; font-size: 37px; letter-spacing: -1.6px; }
@@ -222,8 +228,30 @@ footer > span b { padding-left: 4px; color: var(--green); }
 .admin-user-row .button { min-height: 38px; padding: 0 10px; font-size: 10px; }
 .admin-empty { padding: 22px 10px; color: #aaa; font-size: 11px; text-align: center; }
 .incoming-heading { margin: 18px 0 8px; color: #aaa; font: 8px "IBM Plex Mono", monospace; }
-.toast { position: fixed; z-index: 20; right: 22px; bottom: 20px; max-width: min(390px, calc(100vw - 40px)); padding: 12px 16px; transform: translateY(12px); border: 1px solid #475344; border-radius: 5px; background: #202720; color: #eee; opacity: 0; pointer-events: none; font-size: 12px; transition: .2s ease; }
+.toast { position: fixed; z-index: 20; right: 22px; bottom: max(84px, calc(env(safe-area-inset-bottom) + 72px)); max-width: min(390px, calc(100vw - 40px)); padding: 12px 16px; transform: translateY(12px); border: 1px solid #475344; border-radius: 5px; background: #202720; color: #eee; opacity: 0; pointer-events: none; font-size: 12px; transition: .2s ease; }
 .toast.visible { transform: translateY(0); opacity: 1; }
+.progress-notification { position: fixed; z-index: 9; right: 50%; bottom: max(14px, env(safe-area-inset-bottom)); display: flex; width: min(350px, calc(100vw - 28px)); align-items: center; gap: 10px; padding: 10px 14px; transform: translateX(50%); border: 1px solid #394332; border-radius: 9px; background: #11150feF; box-shadow: 0 8px 28px #0009; backdrop-filter: blur(12px); pointer-events: none; animation: progress-in .25s ease both; }
+.progress-notification-icon { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border: 1px solid #47533c; border-radius: 8px; background: #20281b; color: var(--green); font-size: 21px; }
+.progress-notification-copy { min-width: 0; flex: 1; }
+.progress-notification-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.progress-notification-heading strong { color: var(--text); font-size: 11px; }
+.progress-notification-heading small { color: var(--green); font: 8px "IBM Plex Mono", monospace; letter-spacing: .06em; }
+.progress-notification-copy > span { display: block; margin-top: 3px; color: #aaa; font: 9px "IBM Plex Mono", monospace; }
+.progress-notification-track { height: 3px; margin-top: 6px; overflow: hidden; border-radius: 3px; background: #30352d; }
+.progress-notification-track i { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--green); transition: width .45s cubic-bezier(.2,.8,.2,1); }
+
+@keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes modal-in { from { opacity: 0; transform: translateY(8px) scale(.99); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes progress-in { from { opacity: 0; transform: translate(50%, 8px); } to { opacity: 1; transform: translate(50%, 0); } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes move-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+
+button:not(:disabled):active { transform: scale(.98); }
+.match-card, .moves-card, .friends-card, .player-bar, .profile-rank, .friend-row, .admin-user-row { transition: border-color .18s ease, background .18s ease, box-shadow .18s ease, transform .18s ease; }
+.match-card:hover, .friends-card:hover { border-color: #3e4a35; }
+.friend-row:hover, .admin-user-row:hover { background-color: #151815; }
+.hero-copy, .board-scene, .section-heading, .board-column, .game-sidebar, .community-copy, .friends-card, footer { animation: rise-in .45s ease both; }
+.board-scene, .game-sidebar, .friends-card { animation-delay: .06s; }
 
 @media (min-width: 1200px) { .hero { min-height: 570px; } }
 @media (max-width: 900px) {
@@ -263,6 +291,7 @@ footer > span b { padding-left: 4px; color: var(--green); }
   .time-controls { width: 100%; }
   .control-label { margin-right: auto; }
   .time-option { justify-content: center; }
+  .time-option { min-height: 40px; }
   .game-layout { grid-template-columns: 1fr; gap: 10px; }
   .player-bar { min-height: 86px; gap: 8px; padding: 7px 9px; }
   .player-avatar { width: 34px; height: 34px; font-size: 15px; }
@@ -294,4 +323,10 @@ footer > span b { padding-left: 4px; color: var(--green); }
   .hero-actions { gap: 4px; }
   .hero-actions .button { padding: 0 12px; font-size: 11px; }
   .auth-modal { padding: 25px 22px 22px; }
+  .toast { right: 50%; bottom: max(82px, calc(env(safe-area-inset-bottom) + 74px)); transform: translate(50%, 12px); }
+  .toast.visible { transform: translate(50%, 0); }
+  footer { padding-bottom: max(17px, env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }

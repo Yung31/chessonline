@@ -25,11 +25,38 @@
       height: 100%;
       border: 0;
     }
+
+    .launch-link {
+      display: none;
+    }
+
+    @media (pointer: coarse) {
+      .launch-link {
+        position: fixed;
+        z-index: 1;
+        right: 16px;
+        bottom: max(16px, env(safe-area-inset-bottom));
+        display: block;
+        padding: 12px 16px;
+        border-radius: 6px;
+        background: #b8db79;
+        color: #10150b;
+        font: 700 14px sans-serif;
+        text-decoration: none;
+      }
+    }
   </style>
+  <script type="application/javascript"><![CDATA[
+    const isTouchDevice = navigator.maxTouchPoints > 0 || "ontouchstart" in window;
+    if (isTouchDevice) {
+      window.location.replace("https://chessonline-1-oofm.onrender.com/");
+    }
+  ]]></script>
 </head>
 <body>
-  <iframe src="https://yung31.github.io/chessonline/" title="ChessOnline">
-    <a href="https://yung31.github.io/chessonline/">Open ChessOnline</a>
+  <iframe src="https://chessonline-1-oofm.onrender.com/" title="ChessOnline">
+    <a href="https://chessonline-1-oofm.onrender.com/">Open ChessOnline</a>
   </iframe>
+  <a class="launch-link" href="https://chessonline-1-oofm.onrender.com/">Open ChessOnline</a>
 </body>
 </html>
