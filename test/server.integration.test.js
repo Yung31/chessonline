@@ -32,9 +32,9 @@ function expectNoEvent(socket, event, timeout) {
   });
 }
 
-async function request(base, route, token, body) {
+async function request(base, route, token, body, method) {
   const response = await fetch(`${base}${route}`, {
-    method: body === undefined ? "GET" : "POST",
+    method: method || (body === undefined ? "GET" : "POST"),
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(body === undefined ? {} : { "Content-Type": "application/json" })
@@ -107,6 +107,7 @@ test("accounts, friend requests, and authoritative online game flow work togethe
       JWT_SECRET: crypto.randomBytes(48).toString("hex"),
       DATABASE_PATH: databasePath,
       CLIENT_ORIGIN: "https://chessonline.example.github.io",
+      ADMIN_USERNAME: "owner",
       PORT: "0"
     },
     stdio: ["ignore", "pipe", "pipe"]
@@ -129,6 +130,7 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     });
     assert.equal(preflightResponse.status, 204);
     assert.equal(preflightResponse.headers.get("access-control-allow-origin"), allowedOrigin);
+    assert.match(preflightResponse.headers.get("access-control-allow-methods"), /\bPATCH\b/);
     const homeResponse = await fetch(base);
     assert.equal(homeResponse.status, 200);
     assert.match(await homeResponse.text(), /<script type="module" src="\.\/app\.js"><\/script>/);
@@ -148,8 +150,12 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     const suffix = crypto.randomBytes(4).toString("hex");
     const alice = await request(base, "/api/auth/register", null, { username: `alice_${suffix}`, password: "valid-password-1" });
     const bob = await request(base, "/api/auth/register", null, { username: `bob_${suffix}`, password: "valid-password-2" });
+    const owner = await request(base, "/api/auth/register", null, { username: "owner", password: "valid-password-3" });
     assert.equal(alice.status, 201);
     assert.equal(bob.status, 201);
+    assert.equal(owner.status, 201);
+    assert.equal(owner.data.account.isAdmin, true);
+    assert.equal(alice.data.account.isAdmin, false);
     assert.equal(Object.hasOwn(alice.data.account, "rating"), false);
     assert.equal(alice.data.account.experience, 0);
     assert.equal(alice.data.account.rank.level, 1);
@@ -225,6 +231,36 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     ]);
     assert.equal(aliceProfile.data.account.experience, aliceGame.color === "white" ? 15 : 30);
     assert.equal(bobProfile.data.account.experience, bobGame.color === "white" ? 15 : 30);
+    assert.equal((await request(base, "/api/admin/users", alice.data.token)).status, 403);
+    assert.equal((await request(base, "/api/admin/users")).status, 401);
+    const adminUsers = await request(base, "/api/admin/users", owner.data.token);
+    assert.equal(adminUsers.status, 200);
+    assert.equal(adminUsers.data.users.length, 3);
+    const setRank = await request(
+      base,
+      `/api/admin/users/${bob.data.account.id}/progression`,
+      owner.data.token,
+      { rank: 2 },
+      "PATCH"
+    );
+    assert.equal(setRank.data.account.rank.level, 2);
+    assert.equal(setRank.data.account.experience, 100);
+    const setExperience = await request(
+      base,
+      `/api/admin/users/${bob.data.account.id}/progression`,
+      owner.data.token,
+      { experience: 0 },
+      "PATCH"
+    );
+    assert.equal(setExperience.data.account.rank.level, 1);
+    assert.equal(setExperience.data.account.experience, 0);
+    assert.equal((await request(
+      base,
+      `/api/admin/users/${bob.data.account.id}/progression`,
+      owner.data.token,
+      { rank: 51 },
+      "PATCH"
+    )).status, 400);
   } finally {
     clients.forEach((client) => client.disconnect());
     if (child.exitCode === null) {

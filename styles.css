@@ -208,6 +208,19 @@ footer > span b { padding-left: 4px; color: var(--green); }
 .auth-modal form input:focus { border-color: #91b85f; }
 .auth-submit { width: 100%; margin-top: 16px; }
 .auth-note { margin: 14px 0 0; color: #aaa; font-size: 9px; text-align: center; }
+.admin-modal { width: min(100%, 850px); max-height: calc(100vh - 40px); overflow-y: auto; }
+.admin-search-label, .admin-user-field { display: grid; gap: 5px; color: #aaa; font-size: 9px; font-weight: 700; }
+.admin-search-label { margin-top: 18px; }
+.admin-search, .admin-user-field select, .admin-user-field input { width: 100%; min-height: 38px; padding: 0 9px; border: 1px solid #3d3d3d; border-radius: 4px; outline: 0; background: #090909; color: var(--text); font-size: 11px; }
+.admin-search:focus, .admin-user-field select:focus, .admin-user-field input:focus { border-color: var(--green); }
+.admin-users { display: grid; gap: 8px; max-height: 48vh; margin-top: 12px; overflow-y: auto; }
+.admin-user-row { display: grid; grid-template-columns: minmax(105px, 1fr) 85px auto minmax(125px, 1fr) auto; align-items: end; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 5px; background: #0c0c0c; }
+.admin-user-identity { min-width: 0; align-self: center; }
+.admin-user-identity strong, .admin-user-identity small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.admin-user-identity strong { font-size: 11px; }
+.admin-user-identity small { margin-top: 4px; color: #999; font: 8px "IBM Plex Mono", monospace; }
+.admin-user-row .button { min-height: 38px; padding: 0 10px; font-size: 10px; }
+.admin-empty { padding: 22px 10px; color: #aaa; font-size: 11px; text-align: center; }
 .incoming-heading { margin: 18px 0 8px; color: #aaa; font: 8px "IBM Plex Mono", monospace; }
 .toast { position: fixed; z-index: 20; right: 22px; bottom: 20px; max-width: min(390px, calc(100vw - 40px)); padding: 12px 16px; transform: translateY(12px); border: 1px solid #475344; border-radius: 5px; background: #202720; color: #eee; opacity: 0; pointer-events: none; font-size: 12px; transition: .2s ease; }
 .toast.visible { transform: translateY(0); opacity: 1; }
@@ -233,6 +246,9 @@ footer > span b { padding-left: 4px; color: var(--green); }
   .profile-rank { width: auto; padding: 0; border: 0; background: transparent; }
   .profile-rank-icon { width: 31px; height: 31px; }
   .profile-rank-copy { display: none; }
+  .admin-user-row { grid-template-columns: minmax(0, 1fr) minmax(90px, 1fr); }
+  .admin-user-identity { grid-column: 1 / -1; }
+  .admin-user-row .button { width: 100%; }
   .button-small { min-height: 34px; }
   .hero { display: flex; flex-direction: column; align-items: flex-start; gap: 17px; padding: 42px 23px 34px; }
   .hero h1 { font-size: 48px; letter-spacing: -2.3px; }

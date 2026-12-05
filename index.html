@@ -18,6 +18,7 @@
       <a class="brand" href="#" aria-label="ChessOnline home"><span class="brand-mark">♞</span><span class="brand-wordmark">chess<span class="brand-light">online</span><i class="brand-swoosh"></i></span></a>
       <div class="header-right">
         <div class="live-pill"><span class="live-dot"></span><span id="online-count">0</span> Players online:</div>
+        <button class="button button-outline button-small hidden" id="admin-open" type="button">Admin</button>
         <div class="profile-rank hidden" id="profile-rank">
           <img id="profile-rank-icon" class="profile-rank-icon" src="./ranks/MCC_-_Rank_1.webp" alt="">
           <div class="profile-rank-copy">
@@ -127,6 +128,17 @@
       <p class="modal-intro">Add a friend by their ChessOnline username.</p>
       <form id="friend-form"><label for="friend-username">Friend’s username</label><input id="friend-username" name="username" placeholder="e.g. knightowl" required><button class="button button-primary auth-submit">Send friend request <span class="button-arrow">↗</span></button></form>
       <div id="incoming-requests"></div>
+    </section>
+  </div>
+  <div class="modal-backdrop hidden" id="admin-modal-backdrop">
+    <section class="auth-modal admin-modal" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title">
+      <button class="modal-close" id="admin-modal-close" aria-label="Close dialog">×</button>
+      <div class="modal-brand">♞</div><div class="eyebrow"><span class="eyebrow-rule"></span> ADMINISTRATION</div>
+      <h2 id="admin-modal-title">Manage<br><span class="headline-accent">players.</span></h2>
+      <p class="modal-intro">Set a rank to its minimum EXP, or set EXP directly to recalculate rank.</p>
+      <label class="admin-search-label" for="admin-search">Find a player</label>
+      <input class="admin-search" id="admin-search" type="search" autocomplete="off" placeholder="Search usernames">
+      <div class="admin-users" id="admin-users" aria-live="polite"></div>
     </section>
   </div>
   <script src="https://cdn.jsdelivr.net/npm/socket.io-client@4.8.1/dist/socket.io.min.js"></script>

@@ -24,6 +24,7 @@ const state = {
   queueTimer: null,
   authMode: "register",
   friends: [],
+  adminUsers: [],
   queueAfterAuth: false,
   timeControl: 600_000
 };
@@ -58,6 +59,90 @@ function setAuthModal(open) {
 function setFriendModal(open) {
   $("#friend-modal-backdrop").classList.toggle("hidden", !open);
   if (open) setTimeout(() => $("#friend-username").focus(), 0);
+}
+
+function setAdminModal(open) {
+  if (open && state.account?.isAdmin !== true) return;
+  $("#admin-modal-backdrop").classList.toggle("hidden", !open);
+  if (open) {
+    $("#admin-search").value = "";
+    $("#admin-users").textContent = "Loading accounts…";
+    loadAdminUsers().catch((error) => toast(error.message));
+  }
+}
+
+async function loadAdminUsers() {
+  const { users } = await api("/api/admin/users");
+  state.adminUsers = users;
+  renderAdminUsers();
+}
+
+function renderAdminUsers() {
+  const list = $("#admin-users");
+  const query = $("#admin-search").value.trim().toLowerCase();
+  const users = state.adminUsers.filter((account) => account.username.toLowerCase().includes(query));
+  list.replaceChildren();
+  if (!users.length) {
+    const empty = document.createElement("div");
+    empty.className = "admin-empty";
+    empty.textContent = query ? "No players match that search." : "No player accounts found.";
+    list.append(empty);
+    return;
+  }
+
+  users.forEach((account) => {
+    const row = document.createElement("div");
+    row.className = "admin-user-row";
+    row.dataset.id = account.id;
+
+    const identity = document.createElement("div");
+    identity.className = "admin-user-identity";
+    const username = document.createElement("strong");
+    username.textContent = account.username;
+    const currentProgress = document.createElement("small");
+    currentProgress.textContent = `${account.rank.name} · ${account.experience.toLocaleString()} EXP`;
+    identity.append(username, currentProgress);
+
+    const rankField = document.createElement("label");
+    rankField.className = "admin-user-field";
+    rankField.append(document.createTextNode("Rank"));
+    const rankSelect = document.createElement("select");
+    rankSelect.className = "admin-rank";
+    for (let rank = 1; rank <= 50; rank += 1) {
+      const option = document.createElement("option");
+      option.value = String(rank);
+      option.textContent = `Rank ${rank}`;
+      option.selected = rank === account.rank.level;
+      rankSelect.append(option);
+    }
+    rankField.append(rankSelect);
+
+    const rankButton = document.createElement("button");
+    rankButton.className = "button button-outline";
+    rankButton.type = "button";
+    rankButton.dataset.adminAction = "rank";
+    rankButton.textContent = "Set rank";
+
+    const experienceField = document.createElement("label");
+    experienceField.className = "admin-user-field";
+    experienceField.append(document.createTextNode("Experience"));
+    const experienceInput = document.createElement("input");
+    experienceInput.className = "admin-experience";
+    experienceInput.type = "number";
+    experienceInput.min = "0";
+    experienceInput.max = String(Number.MAX_SAFE_INTEGER);
+    experienceInput.step = "1";
+    experienceInput.value = String(account.experience);
+    experienceField.append(experienceInput);
+
+    const experienceButton = document.createElement("button");
+    experienceButton.className = "button button-primary";
+    experienceButton.type = "button";
+    experienceButton.dataset.adminAction = "experience";
+    experienceButton.textContent = "Save EXP";
+    row.append(identity, rankField, rankButton, experienceField, experienceButton);
+    list.append(row);
+  });
 }
 
 function renderHeroBoard() {
@@ -551,6 +636,7 @@ async function authenticate(event) {
     localStorage.setItem("chessonline-token", state.token);
     setAuthModal(false);
     $("#open-auth").classList.add("hidden");
+    $("#admin-open").classList.toggle("hidden", !state.account.isAdmin);
     $("#account-button").textContent = state.account.username.slice(0, 1).toUpperCase();
     $("#account-button").classList.remove("hidden");
     updatePlayerBars();
@@ -613,6 +699,51 @@ $("#friends-footer").addEventListener("click", () => state.account ? setFriendMo
 $("#add-friend-open").addEventListener("click", () => state.account ? setFriendModal(true) : setAuthModal(true));
 $("#friend-modal-close").addEventListener("click", () => setFriendModal(false));
 $("#friend-modal-backdrop").addEventListener("click", (event) => { if (event.target === $("#friend-modal-backdrop")) setFriendModal(false); });
+$("#admin-open").addEventListener("click", () => setAdminModal(true));
+$("#admin-modal-close").addEventListener("click", () => setAdminModal(false));
+$("#admin-modal-backdrop").addEventListener("click", (event) => {
+  if (event.target === $("#admin-modal-backdrop")) setAdminModal(false);
+});
+$("#admin-search").addEventListener("input", renderAdminUsers);
+$("#admin-users").addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-admin-action]");
+  if (!button) return;
+  const row = button.closest(".admin-user-row");
+  const account = state.adminUsers.find((user) => user.id === row.dataset.id);
+  if (!account) return;
+
+  let value;
+  if (button.dataset.adminAction === "rank") {
+    value = { rank: Number(row.querySelector(".admin-rank").value) };
+  } else {
+    const experienceText = row.querySelector(".admin-experience").value;
+    const experience = Number(experienceText);
+    if (!/^\d+$/.test(experienceText) || !Number.isSafeInteger(experience)) {
+      toast("Enter a non-negative whole-number EXP value.");
+      return;
+    }
+    value = { experience };
+  }
+
+  button.disabled = true;
+  try {
+    const { account: updatedAccount } = await api(
+      `/api/admin/users/${encodeURIComponent(account.id)}/progression`,
+      { method: "PATCH", body: JSON.stringify(value) }
+    );
+    state.adminUsers = state.adminUsers.map((user) => user.id === updatedAccount.id ? updatedAccount : user);
+    if (state.account?.id === updatedAccount.id) {
+      state.account = { ...state.account, ...updatedAccount };
+      updatePlayerBars();
+    }
+    renderAdminUsers();
+    toast(`${updatedAccount.username}: ${updatedAccount.rank.name}, ${updatedAccount.experience.toLocaleString()} EXP`);
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    if (button.isConnected) button.disabled = false;
+  }
+});
 $("#friend-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
@@ -638,15 +769,23 @@ $("#account-button").addEventListener("click", () => {
   state.token = null;
   state.account = null;
   state.friends = [];
+  state.adminUsers = [];
   state.gameId = null;
   localStorage.removeItem("chessonline-token");
   $("#account-button").classList.add("hidden");
+  $("#admin-open").classList.add("hidden");
   $("#open-auth").classList.remove("hidden");
   setMatchmaking(false);
   resetGame();
   renderFriends();
 });
-window.addEventListener("keydown", (event) => { if (event.key === "Escape") { setAuthModal(false); setFriendModal(false); } });
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    setAuthModal(false);
+    setFriendModal(false);
+    setAdminModal(false);
+  }
+});
 
 renderHeroBoard();
 renderFriends();
@@ -658,6 +797,7 @@ if (state.token) {
   api("/api/me").then(({ account }) => {
     state.account = account;
     $("#open-auth").classList.add("hidden");
+    $("#admin-open").classList.toggle("hidden", !account.isAdmin);
     $("#account-button").textContent = account.username.slice(0, 1).toUpperCase();
     $("#account-button").classList.remove("hidden");
     updatePlayerBars();

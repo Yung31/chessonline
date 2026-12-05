@@ -8,7 +8,7 @@ const Database = require("better-sqlite3");
 const jwt = require("jsonwebtoken");
 const { Server } = require("socket.io");
 const { Chess } = require("chess.js");
-const { rankForExperience, experienceForResult } = require("./ranking");
+const { MAX_RANK, experienceForRank, rankForExperience, experienceForResult } = require("./ranking");
 
 const PORT = process.env.PORT === undefined ? 3000 : Number(process.env.PORT);
 if (!Number.isInteger(PORT) || PORT < 0 || PORT > 65_535) {
@@ -18,6 +18,7 @@ const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET || JWT_SECRET.length < 32) {
   throw new Error("Set JWT_SECRET to a random secret of at least 32 characters.");
 }
+const ADMIN_USERNAME = (process.env.ADMIN_USERNAME || "").trim().toLowerCase();
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN;
 if (CLIENT_ORIGIN) {
   let parsedClientOrigin;
@@ -96,7 +97,7 @@ app.use((req, res, next) => {
   if (origin !== CLIENT_ORIGIN) return res.status(403).json({ error: "Origin not allowed." });
 
   res.setHeader("Access-Control-Allow-Origin", CLIENT_ORIGIN);
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
   res.setHeader("Access-Control-Max-Age", "86400");
   res.vary("Origin");
@@ -134,6 +135,13 @@ function publicAccount(account) {
   };
 }
 
+function sessionAccount(account) {
+  return {
+    ...publicAccount(account),
+    isAdmin: Boolean(ADMIN_USERNAME && account.username.toLowerCase() === ADMIN_USERNAME)
+  };
+}
+
 function getAccountById(id) {
   return db.prepare("SELECT id, username, experience, win_streak FROM accounts WHERE id = ?").get(id);
 }
@@ -155,6 +163,13 @@ function auth(req, res, next) {
   }
 }
 
+function requireAdmin(req, res, next) {
+  if (!ADMIN_USERNAME || req.account.username.toLowerCase() !== ADMIN_USERNAME) {
+    return res.status(403).json({ error: "Admin access required." });
+  }
+  next();
+}
+
 function validUsername(value) {
   return typeof value === "string" && /^[a-zA-Z0-9_]{3,18}$/.test(value);
 }
@@ -173,7 +188,7 @@ app.post("/api/auth/register", async (req, res) => {
     db.prepare("INSERT INTO accounts (id, username, password_hash) VALUES (?, ?, ?)")
       .run(id, username, passwordHash);
     const account = getAccountById(id);
-    res.status(201).json({ token: signToken(account), account: publicAccount(account) });
+    res.status(201).json({ token: signToken(account), account: sessionAccount(account) });
   } catch (error) {
     if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
       return res.status(409).json({ error: "That username is already taken." });
@@ -192,10 +207,44 @@ app.post("/api/auth/login", async (req, res) => {
   if (!account || !(await bcrypt.compare(password, account.password_hash))) {
     return res.status(401).json({ error: "Incorrect username or password." });
   }
-  res.json({ token: signToken(account), account: publicAccount(account) });
+  res.json({ token: signToken(account), account: sessionAccount(account) });
 });
 
-app.get("/api/me", auth, (req, res) => res.json({ account: req.account }));
+app.get("/api/me", auth, (req, res) => res.json({ account: sessionAccount(req.account) }));
+
+app.get("/api/admin/users", auth, requireAdmin, (_req, res) => {
+  const users = db.prepare("SELECT id, username, experience, win_streak FROM accounts ORDER BY username COLLATE NOCASE")
+    .all()
+    .map(publicAccount);
+  res.json({ users });
+});
+
+app.patch("/api/admin/users/:id/progression", auth, requireAdmin, (req, res) => {
+  const account = getAccountById(req.params.id);
+  if (!account) return res.status(404).json({ error: "Account not found." });
+
+  const body = req.body || {};
+  const fields = Object.keys(body);
+  if (fields.length !== 1 || !["rank", "experience"].includes(fields[0])) {
+    return res.status(400).json({ error: "Set either rank or experience." });
+  }
+
+  let experience;
+  if (fields[0] === "rank") {
+    if (!Number.isInteger(body.rank) || body.rank < 1 || body.rank > MAX_RANK) {
+      return res.status(400).json({ error: `Rank must be an integer from 1 to ${MAX_RANK}.` });
+    }
+    experience = experienceForRank(body.rank);
+  } else {
+    if (!Number.isSafeInteger(body.experience) || body.experience < 0) {
+      return res.status(400).json({ error: "Experience must be a non-negative safe integer." });
+    }
+    experience = body.experience;
+  }
+
+  db.prepare("UPDATE accounts SET experience = ? WHERE id = ?").run(experience, account.id);
+  res.json({ account: publicAccount(getAccountById(account.id)) });
+});
 
 app.get("/api/friends", auth, (req, res) => {
   const rows = db.prepare(`

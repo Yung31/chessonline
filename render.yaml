@@ -19,3 +19,5 @@ services:
         generateValue: true
       - key: CLIENT_ORIGIN
         sync: false
+      - key: ADMIN_USERNAME
+        sync: false
