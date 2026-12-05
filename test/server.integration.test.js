@@ -141,7 +141,9 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     const homeResponse = await fetch(base);
     assert.equal(homeResponse.status, 200);
     assert.match(await homeResponse.text(), /<script type="module" src="\.\/app\.js"><\/script>/);
-    assert.equal((await fetch(`${base}/app.js`)).status, 200);
+    const appSourceResponse = await fetch(`${base}/app.js`);
+    assert.equal(appSourceResponse.status, 200);
+    assert.match(await appSourceResponse.text(), /await import\(new URL\("\/vendor\/chess\.js", API_URL\)\)/);
     const sameOrigin = new URL(base);
     sameOrigin.protocol = "https:";
     const sameOriginAppResponse = await fetch(`${base}/app.js`, {
@@ -151,7 +153,9 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     assert.equal(sameOriginAppResponse.headers.get("access-control-allow-origin"), sameOrigin.origin);
     assert.equal((await fetch(`${base}/config.js`)).status, 200);
     assert.equal((await fetch(`${base}/styles.css`)).status, 200);
-    assert.equal((await fetch(`${base}/vendor/chess.js`)).status, 200);
+    const vendorResponse = await fetch(`${base}/vendor/chess.js`, { headers: { Origin: allowedOrigin } });
+    assert.equal(vendorResponse.status, 200);
+    assert.equal(vendorResponse.headers.get("access-control-allow-origin"), allowedOrigin);
     assert.equal((await fetch(`${base}/server.js`)).status, 404);
     assert.equal((await fetch(`${base}/package.json`)).status, 404);
     assert.equal((await fetch(`${base}/data/chessonline.sqlite`)).status, 404);
@@ -186,8 +190,12 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     assert.equal(aliceFriends.data.friends[0].username, bob.data.account.username);
     assert.equal(aliceFriends.data.friends[0].rank.level, 1);
 
-    const aliceSocket = io(base, { auth: { token: alice.data.token }, transports: ["websocket"] });
-    const bobSocket = io(base, { auth: { token: bob.data.token }, transports: ["websocket"] });
+    const socketOptions = {
+      transports: ["polling", "websocket"],
+      tryAllTransports: true
+    };
+    const aliceSocket = io(base, { ...socketOptions, auth: { token: alice.data.token } });
+    const bobSocket = io(base, { ...socketOptions, auth: { token: bob.data.token } });
     clients.push(aliceSocket, bobSocket);
     await Promise.all([once(aliceSocket, "connect"), once(bobSocket, "connect")]);
     aliceSocket.emit("match:join", { timeControl: 180_000 });

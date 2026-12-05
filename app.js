@@ -1,6 +1,5 @@
-import { Chess } from "./vendor/chess.js";
-
 const API_URL = window.CHESS_API_URL || window.location.origin;
+const { Chess } = await import(new URL("/vendor/chess.js", API_URL));
 const PIECES = {
   w: { k: "♔", q: "♕", r: "♖", b: "♗", n: "♘", p: "♙" },
   b: { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" }
@@ -622,7 +621,11 @@ function resetGame() {
 
 function setUpSocket() {
   if (state.socket) state.socket.disconnect();
-  state.socket = window.io(API_URL, { auth: { token: state.token }, transports: ["websocket", "polling"] });
+  state.socket = window.io(API_URL, {
+    auth: { token: state.token },
+    transports: ["polling", "websocket"],
+    tryAllTransports: true
+  });
   state.socket.on("connect_error", (error) => {
     setMatchmaking(false);
     toast(error.message || "Could not connect to the game server.");
