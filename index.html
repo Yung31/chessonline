@@ -18,6 +18,7 @@
       <a class="brand" href="#" aria-label="ChessOnline home"><span class="brand-mark">♞</span><span class="brand-wordmark">chess<span class="brand-light">online</span><i class="brand-swoosh"></i></span></a>
       <div class="header-right">
         <div class="live-pill"><span class="live-dot"></span><span id="online-count">0</span> Players online:</div>
+        <button class="button button-outline button-small" id="friends-toggle" type="button" aria-controls="friends-drawer" aria-expanded="false">Friends</button>
         <button class="button button-outline button-small hidden" id="admin-open" type="button">Admin</button>
         <div class="profile-rank hidden" id="profile-rank">
           <img id="profile-rank-icon" class="profile-rank-icon" src="./ranks/MCC_-_Rank_1.webp" alt="">
@@ -110,6 +111,17 @@
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="drawer-backdrop hidden" id="friends-drawer-backdrop"></div>
+  <aside class="friends-drawer" id="friends-drawer" aria-label="Friends sidebar" aria-hidden="true">
+    <div class="drawer-header">
+      <div><span class="section-kicker">COMMUNITY</span><h2>Friends</h2></div>
+      <button class="modal-close" id="friends-drawer-close" type="button" aria-label="Close friends sidebar">×</button>
+    </div>
+    <button class="button button-primary drawer-add" id="drawer-add-friend" type="button">Add a friend <span class="button-arrow">＋</span></button>
+    <div class="drawer-section"><h3>Friends <span id="friend-count">0</span></h3><div class="friends-rows" id="drawer-friends-list"></div></div>
+    <div class="drawer-section"><h3>Incoming requests <span id="incoming-count">0</span></h3><div id="drawer-incoming-requests"></div></div>
+    <div class="drawer-section"><h3>Sent requests <span id="outgoing-count">0</span></h3><div id="drawer-outgoing-requests"></div></div>
+  </aside>
   <div class="progress-notification hidden" id="progress-notification" role="status" aria-live="polite">
     <img class="progress-notification-icon" id="progress-rank-icon" src="./ranks/MCC_-_Rank_1.webp" alt="Rank 1 emblem">
     <div class="progress-notification-copy">
@@ -123,10 +135,40 @@
       <button class="modal-close" id="modal-close" aria-label="Close dialog">×</button>
       <div class="modal-brand">♞</div><div class="eyebrow"><span class="eyebrow-rule"></span> CHESSONLINE ACCOUNT</div>
       <h2 id="modal-title">Create an<br><span class="headline-accent">account.</span></h2>
-      <p class="modal-intro">Save your rank, find matches, and manage your friends.</p>
+      <p class="modal-intro" id="auth-intro">Save your rank, find matches, and manage your friends.</p>
       <div class="auth-tabs"><button class="auth-tab active" data-mode="register">Create account</button><button class="auth-tab" data-mode="login">Sign in</button></div>
-      <form id="auth-form"><label for="username">Username</label><input id="username" name="username" autocomplete="username" minlength="3" maxlength="18" placeholder="e.g. knightowl" required><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="At least 8 characters" required><button class="button button-primary auth-submit" id="auth-submit" type="submit">Create account <span class="button-arrow">↗</span></button></form>
+      <form id="auth-form"><label for="username">Username</label><input id="username" name="username" autocomplete="username" minlength="3" maxlength="18" placeholder="e.g. knightowl" required><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="At least 8 characters" required><div class="optional-email-field" id="signup-email-field"><label for="signup-email">Recovery email <span>(optional)</span></label><input id="signup-email" name="email" type="email" autocomplete="email" placeholder="you@example.com"><small>Verify it to recover your account if you forget your password.</small></div><button class="button button-primary auth-submit" id="auth-submit" type="submit">Create account <span class="button-arrow">↗</span></button></form>
+      <div class="auth-links"><button class="text-button" id="forgot-username-open" type="button">Forgot username?</button><button class="text-button" id="forgot-password-open" type="button">Forgot password?</button></div>
       <p class="auth-note">Every account starts at Rank 1.</p>
+    </section>
+  </div>
+  <div class="modal-backdrop hidden" id="recovery-modal-backdrop">
+    <section class="auth-modal recovery-modal" role="dialog" aria-modal="true" aria-labelledby="recovery-title">
+      <button class="modal-close" id="recovery-close" aria-label="Close dialog">×</button>
+      <div class="modal-brand">♙</div><div class="eyebrow"><span class="eyebrow-rule"></span> ACCOUNT RECOVERY</div>
+      <h2 id="recovery-title">Recover your<br><span class="headline-accent">account.</span></h2>
+      <p class="modal-intro" id="recovery-intro">We’ll send a recovery link to your verified email address.</p>
+      <form id="forgot-username-form" class="recovery-form hidden"><label for="forgot-username-email">Verified email address</label><input id="forgot-username-email" name="email" type="email" autocomplete="email" required><button class="button button-primary auth-submit" type="submit">Send username <span class="button-arrow">↗</span></button></form>
+      <form id="forgot-password-form" class="recovery-form hidden"><label for="forgot-password-username">Username</label><input id="forgot-password-username" name="username" autocomplete="username" required><label for="forgot-password-email">Verified email address</label><input id="forgot-password-email" name="email" type="email" autocomplete="email" required><button class="button button-primary auth-submit" type="submit">Send reset link <span class="button-arrow">↗</span></button></form>
+      <form id="reset-password-form" class="recovery-form hidden"><label for="reset-password">New password</label><input id="reset-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required><button class="button button-primary auth-submit" type="submit">Reset password <span class="button-arrow">↗</span></button></form>
+    </section>
+  </div>
+  <div class="modal-backdrop hidden" id="account-modal-backdrop">
+    <section class="auth-modal account-modal" role="dialog" aria-modal="true" aria-labelledby="account-modal-title">
+      <button class="modal-close" id="account-modal-close" aria-label="Close dialog">×</button>
+      <div class="modal-brand">♞</div><div class="eyebrow"><span class="eyebrow-rule"></span> ACCOUNT SETTINGS</div>
+      <h2 id="account-modal-title">Your<br><span class="headline-accent">account.</span></h2>
+      <p class="modal-intro" id="account-email-status"></p>
+      <form id="account-email-form"><label for="account-email">Recovery email</label><input id="account-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required><button class="button button-primary auth-submit" type="submit">Send verification link <span class="button-arrow">↗</span></button></form>
+      <button class="button button-outline signout-button" id="signout-button" type="button">Sign out</button>
+    </section>
+  </div>
+  <div class="modal-backdrop hidden" id="challenge-modal-backdrop">
+    <section class="auth-modal challenge-modal" role="dialog" aria-modal="true" aria-labelledby="challenge-title">
+      <div class="modal-brand">♞</div><div class="eyebrow"><span class="eyebrow-rule"></span> FRIEND CHALLENGE</div>
+      <h2 id="challenge-title">A game<br><span class="headline-accent">awaits.</span></h2>
+      <p class="modal-intro" id="challenge-message"></p>
+      <div class="challenge-actions"><button class="button button-outline" id="challenge-decline" type="button">Decline</button><button class="button button-primary" id="challenge-accept" type="button">Accept <span class="button-arrow">↗</span></button></div>
     </section>
   </div>
   <div class="modal-backdrop hidden" id="friend-modal-backdrop">

@@ -194,6 +194,33 @@ a { color: inherit; text-decoration: none; }
 .outgoing-note { margin: 8px 14px; color: #aaa; font: 8px "IBM Plex Mono", monospace; }
 .incoming-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; color: #ddd; font-size: 11px; }
 .accept-button { color: var(--green); }
+.drawer-backdrop { position: fixed; z-index: 20; inset: 0; background: #000a; animation: backdrop-in .18s ease both; }
+.friends-drawer { position: fixed; z-index: 21; top: 0; right: 0; width: min(420px, 100vw); height: 100vh; height: 100dvh; overflow-y: auto; padding: max(22px, env(safe-area-inset-top)) 18px max(24px, env(safe-area-inset-bottom)); border-left: 1px solid #333; background: #101010; box-shadow: -18px 0 50px #0008; transform: translateX(105%); transition: transform .24s cubic-bezier(.2,.8,.2,1); }
+.friends-drawer.open { transform: translateX(0); }
+.drawer-header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 15px; border-bottom: 1px solid var(--line); }
+.drawer-header h2 { margin: 4px 0 0; font-size: 23px; }
+.drawer-header .modal-close { position: static; font-size: 27px; }
+.drawer-add { width: 100%; margin-top: 15px; }
+.drawer-section { margin-top: 22px; }
+.drawer-section h3 { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; color: #ddd; font-size: 12px; }
+.drawer-section h3 span { color: var(--green); font: 10px "IBM Plex Mono", monospace; }
+.drawer-section .friend-row { flex-wrap: wrap; padding: 10px 2px; }
+.friend-actions { display: flex; width: 100%; justify-content: flex-end; gap: 12px; padding-left: 44px; }
+.friend-challenge { color: var(--green); }
+.friend-actions button:disabled { color: #666; cursor: not-allowed; }
+.friend-remove { color: #c28f83; }
+.request-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 42px; border-bottom: 1px solid #242424; }
+.request-row strong { overflow: hidden; font-size: 11px; text-overflow: ellipsis; }
+.request-actions { display: flex; gap: 10px; }
+.drawer-empty { margin: 0; padding: 9px 0; color: #888; font-size: 10px; }
+.optional-email-field { margin-top: 11px; }
+.optional-email-field label span { color: #888; font-weight: 400; }
+.optional-email-field small { display: block; margin-top: 6px; color: #999; font-size: 9px; line-height: 1.5; }
+.auth-links { display: flex; justify-content: center; gap: 16px; margin-top: 13px; }
+.auth-links .text-button { font-size: 9px; }
+.signout-button { width: 100%; margin-top: 10px; }
+.challenge-actions { display: flex; gap: 9px; margin-top: 20px; }
+.challenge-actions .button { flex: 1; }
 
 footer { display: flex; align-items: center; justify-content: space-between; min-height: 72px; padding: 0 8%; border-top: 1px solid var(--line); color: #888; }
 footer > span { font-size: 8px; }
@@ -272,6 +299,7 @@ button:not(:disabled):active { transform: scale(.98); }
   .header-right { gap: 11px; }
   .live-pill { font-size: 0; }
   .live-pill > span:nth-child(2) { font-size: 10px; }
+  #friends-toggle { padding: 0 10px; font-size: 10px; }
   .profile-rank { width: auto; padding: 0; border: 0; background: transparent; }
   .profile-rank-icon { width: 31px; height: 31px; }
   .profile-rank-copy { display: none; }
@@ -311,6 +339,8 @@ button:not(:disabled):active { transform: scale(.98); }
   .community-strip { grid-template-columns: 1fr; gap: 22px; padding: 40px 21px; }
   .community-copy h2 { font-size: 38px; }
   .friends-card { width: 100%; }
+  .friends-drawer { width: min(390px, 100vw); padding-right: 15px; padding-left: 15px; }
+  .friend-actions .text-button, .request-actions .text-button { min-height: 34px; padding: 5px 8px; }
   footer { flex-wrap: wrap; gap: 10px; justify-content: center; padding: 17px; text-align: center; }
   footer > span { font-size: 7px; }
   footer > span:last-child { display: none; }

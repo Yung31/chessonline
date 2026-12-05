@@ -19,7 +19,22 @@ services:
         generateValue: true
       - key: CLIENT_ORIGIN
         sync: false
-        
+      - key: FRONTEND_URL
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_SECURE
+        value: "false"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+      - key: BLOCKED_USERNAME_TERMS
+        sync: false
       - key: ADMIN_USERNAME
         sync: false
       - key: ADMIN_ACCESS_KEY

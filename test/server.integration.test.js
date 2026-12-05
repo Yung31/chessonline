@@ -4,6 +4,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const net = require("node:net");
 const { spawn } = require("node:child_process");
 const { io } = require("socket.io-client");
 const Database = require("better-sqlite3");
@@ -71,9 +72,65 @@ function waitForServer(child) {
   });
 }
 
+async function createSmtpCapture() {
+  const messages = [];
+  const server = net.createServer((socket) => {
+    let buffer = "";
+    let message = "";
+    let collectingMessage = false;
+    socket.setEncoding("utf8");
+    socket.write("220 localhost ESMTP ready\r\n");
+    socket.on("data", (chunk) => {
+      buffer += chunk;
+      while (true) {
+        if (collectingMessage) {
+          const terminator = buffer.indexOf("\r\n.\r\n");
+          if (terminator < 0) {
+            message += buffer;
+            buffer = "";
+            return;
+          }
+          message += buffer.slice(0, terminator);
+          buffer = buffer.slice(terminator + 5);
+          messages.push(message);
+          message = "";
+          collectingMessage = false;
+          socket.write("250 Message accepted\r\n");
+          continue;
+        }
+        const lineEnd = buffer.indexOf("\r\n");
+        if (lineEnd < 0) return;
+        const line = buffer.slice(0, lineEnd);
+        buffer = buffer.slice(lineEnd + 2);
+        const command = line.split(" ", 1)[0].toUpperCase();
+        if (command === "EHLO" || command === "HELO") socket.write("250-localhost\r\n250 SIZE 10485760\r\n");
+        else if (command === "MAIL" || command === "RCPT" || command === "RSET") socket.write("250 OK\r\n");
+        else if (command === "DATA") {
+          collectingMessage = true;
+          socket.write("354 End data with <CR><LF>.<CR><LF>\r\n");
+        } else if (command === "QUIT") {
+          socket.write("221 Bye\r\n");
+          socket.end();
+          return;
+        } else socket.write("250 OK\r\n");
+      }
+    });
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  return {
+    messages,
+    port: server.address().port,
+    close: () => new Promise((resolve) => server.close(resolve))
+  };
+}
+
 test("accounts, friend requests, and authoritative online game flow work together", { timeout: 30000 }, async () => {
   const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "chessonline-test-"));
   const databasePath = path.join(temporaryDirectory, "accounts.sqlite");
+  const smtp = await createSmtpCapture();
   const oldDatabase = new Database(databasePath);
   oldDatabase.exec(`
     CREATE TABLE accounts (
@@ -110,6 +167,10 @@ test("accounts, friend requests, and authoritative online game flow work togethe
       CLIENT_ORIGIN: "https://chessonline.example.github.io,https://chessonline-backend.onrender.com",
       ADMIN_ACCESS_KEY: "test-admin-access-key",
       ADMIN_USERNAME: "owner",
+      FRONTEND_URL: "https://chessonline.example.github.io/chessogithub/",
+      SMTP_HOST: "127.0.0.1",
+      SMTP_PORT: String(smtp.port),
+      SMTP_FROM: "ChessOnline <noreply@example.com>",
       PORT: "0"
     },
     stdio: ["ignore", "pipe", "pipe"]
@@ -182,6 +243,52 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     assert.equal(alice.data.account.botRank.level, 1);
     assert.equal((await fetch(`${base}/ranks/MCC_-_Rank_1.webp`)).status, 200);
     assert.equal((await request(base, "/api/auth/register", null, { username: `alice_${suffix}`, password: "another-password" })).status, 409);
+    assert.equal((await request(base, "/api/auth/register", null, {
+      username: `ＡＬＩＣＥ_${suffix}`,
+      password: "another-password"
+    })).status, 409);
+    assert.equal((await request(base, "/api/auth/register", null, {
+      username: `mierda_${suffix}`,
+      password: "valid-password-4"
+    })).status, 400);
+
+    const recoveryEmail = `recovery_${suffix}@example.com`;
+    const recoveryUser = await request(base, "/api/auth/register", null, {
+      username: `recovery_${suffix}`,
+      password: "valid-password-5",
+      email: recoveryEmail
+    });
+    assert.equal(recoveryUser.status, 201);
+    assert.equal(recoveryUser.data.account.emailVerified, false);
+    assert.equal(smtp.messages.length, 1);
+    const verificationUrl = smtp.messages[0].match(/https:\/\/chessonline\.example\.github\.io\/chessogithub\/\?verifyEmail=[A-Za-z0-9_-]+/);
+    assert.ok(verificationUrl);
+    const verificationToken = new URL(verificationUrl[0]).searchParams.get("verifyEmail");
+    assert.equal((await request(base, "/api/auth/verify-email", null, { token: verificationToken })).status, 200);
+    const verifiedProfile = await request(base, "/api/me", recoveryUser.data.token);
+    assert.equal(verifiedProfile.data.account.email, recoveryEmail);
+    assert.equal(verifiedProfile.data.account.emailVerified, true);
+
+    const usernameRecovery = await request(base, "/api/auth/forgot-username", null, { email: recoveryEmail });
+    assert.equal(usernameRecovery.status, 200);
+    assert.match(smtp.messages[1], new RegExp(`recovery_${suffix}`));
+    const passwordRecovery = await request(base, "/api/auth/forgot-password", null, {
+      username: `recovery_${suffix}`,
+      email: recoveryEmail
+    });
+    assert.equal(passwordRecovery.status, 200);
+    const resetUrl = smtp.messages[2].match(/https:\/\/chessonline\.example\.github\.io\/chessogithub\/\?resetPassword=[A-Za-z0-9_-]+/);
+    assert.ok(resetUrl);
+    const resetToken = new URL(resetUrl[0]).searchParams.get("resetPassword");
+    assert.equal((await request(base, "/api/auth/reset-password", null, {
+      token: resetToken,
+      password: "new-valid-password"
+    })).status, 200);
+    assert.equal((await request(base, "/api/me", recoveryUser.data.token)).status, 401);
+    assert.equal((await request(base, "/api/auth/login", null, {
+      username: `recovery_${suffix}`,
+      password: "new-valid-password"
+    })).status, 200);
 
     assert.equal((await request(base, "/api/friends", alice.data.token, { username: bob.data.account.username })).status, 201);
     assert.equal((await request(base, "/api/friends", bob.data.token)).data.incoming[0].username, alice.data.account.username);
@@ -276,7 +383,14 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     assert.equal(botMove.data.moves.length, 2);
     assert.deepEqual(botMove.data.moves[0].history, ["e4"]);
     assert.equal(botMove.data.moves[1].history.length, 2);
-    assert.equal((await request(base, "/api/bot/matches", bob.data.token, {})).status, 201);
+    const bobBotMatch = await request(base, "/api/bot/matches", bob.data.token, {});
+    assert.equal(bobBotMatch.status, 201);
+    assert.equal((await request(
+      base,
+      `/api/bot/games/${bobBotMatch.data.gameId}/resign`,
+      bob.data.token,
+      {}
+    )).status, 200);
     const botResignation = await request(
       base,
       `/api/bot/games/${botMatch.data.gameId}/resign`,
@@ -310,10 +424,31 @@ test("accounts, friend requests, and authoritative online game flow work togethe
       owner.data.token,
       { key: "test-admin-access-key" }
     )).data.verified, true);
+    const unauthorizedChallenge = once(aliceSocket, "challenge:error");
+    aliceSocket.emit("challenge:send", { friendId: owner.data.account.id });
+    assert.match((await unauthorizedChallenge).error, /accepted/);
+    const incomingChallenge = once(bobSocket, "challenge:incoming");
+    const sentChallenge = once(aliceSocket, "challenge:sent");
+    aliceSocket.emit("challenge:send", {
+      friendId: bob.data.account.id,
+      timeControl: 180_000
+    });
+    const [incoming, sent] = await Promise.all([incomingChallenge, sentChallenge]);
+    assert.equal(incoming.challengeId, sent.challengeId);
+    assert.equal(incoming.challenger.username, alice.data.account.username);
+    const aliceChallengedMatch = once(aliceSocket, "match:found");
+    const bobChallengedMatch = once(bobSocket, "match:found");
+    bobSocket.emit("challenge:respond", { challengeId: incoming.challengeId, accept: true });
+    const [aliceChallengedGame, bobChallengedGame] = await Promise.all([aliceChallengedMatch, bobChallengedMatch]);
+    assert.equal(aliceChallengedGame.gameId, bobChallengedGame.gameId);
+    assert.equal(aliceChallengedGame.timeControl, 180_000);
+    const challengeOver = Promise.all([once(aliceSocket, "game:over"), once(bobSocket, "game:over")]);
+    aliceSocket.emit("game:resign", { gameId: aliceChallengedGame.gameId });
+    await challengeOver;
     const adminKey = "test-admin-access-key";
     const adminUsers = await request(base, "/api/admin/users", owner.data.token, undefined, "GET", adminKey);
     assert.equal(adminUsers.status, 200);
-    assert.equal(adminUsers.data.users.length, 3);
+    assert.equal(adminUsers.data.users.length, 4);
     const setRank = await request(
       base,
       `/api/admin/users/${bob.data.account.id}/progression`,
@@ -349,5 +484,6 @@ test("accounts, friend requests, and authoritative online game flow work togethe
       await new Promise((resolve) => child.once("exit", resolve));
     }
     fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+    await smtp.close();
   }
 });

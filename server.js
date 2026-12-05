@@ -3,13 +3,21 @@ const fs = require("node:fs");
 const http = require("node:http");
 const crypto = require("node:crypto");
 const express = require("express");
-const bcrypt = require("bcryptjs");
+const bcrypt = require("bcrypt");
 const Database = require("better-sqlite3");
 const jwt = require("jsonwebtoken");
+const nodemailer = require("nodemailer");
 const { Server } = require("socket.io");
 const { Chess } = require("chess.js");
 const { MAX_RANK, experienceForRank, rankForExperience, experienceForResult } = require("./ranking");
 const { chooseBotMove } = require("./bot");
+const {
+  isOffensiveUsername,
+  normalizeEmail,
+  normalizeUsername,
+  validEmail,
+  validUsername
+} = require("./account-validation");
 
 const PORT = process.env.PORT === undefined ? 3000 : Number(process.env.PORT);
 if (!Number.isInteger(PORT) || PORT < 0 || PORT > 65_535) {
@@ -20,7 +28,7 @@ if (!JWT_SECRET || JWT_SECRET.length < 32) {
   throw new Error("Set JWT_SECRET to a random secret of at least 32 characters.");
 }
 const ADMIN_ACCESS_KEY = process.env.ADMIN_ACCESS_KEY || "";
-const ADMIN_USERNAME = (process.env.ADMIN_USERNAME || "").trim().toLowerCase();
+const ADMIN_USERNAME = normalizeUsername((process.env.ADMIN_USERNAME || "").trim());
 const CLIENT_ORIGINS = (process.env.CLIENT_ORIGIN || "")
   .split(",")
   .map((origin) => origin.trim())
@@ -39,6 +47,26 @@ for (const origin of CLIENT_ORIGINS) {
 if (CLIENT_ORIGINS.length === 0 && process.env.NODE_ENV === "production") {
   throw new Error("Set CLIENT_ORIGIN to the deployed frontend origin in production.");
 }
+const SMTP_HOST = (process.env.SMTP_HOST || "").trim();
+const SMTP_PORT = Number(process.env.SMTP_PORT || 587);
+const SMTP_USER = process.env.SMTP_USER || "";
+const SMTP_PASS = process.env.SMTP_PASS || "";
+const SMTP_FROM = (process.env.SMTP_FROM || "").trim();
+const SMTP_SECURE = process.env.SMTP_SECURE === "true" || SMTP_PORT === 465;
+const mailTransport = SMTP_HOST && SMTP_FROM && Number.isInteger(SMTP_PORT) && SMTP_PORT > 0 && SMTP_PORT <= 65_535 &&
+  !(SMTP_USER && !SMTP_PASS) && !(!SMTP_USER && SMTP_PASS)
+  ? nodemailer.createTransport({
+    host: SMTP_HOST,
+    port: SMTP_PORT,
+    secure: SMTP_SECURE,
+    ...(SMTP_USER ? { auth: { user: SMTP_USER, pass: SMTP_PASS } } : {})
+  })
+  : null;
+const configuredFrontendUrl = process.env.FRONTEND_URL || CLIENT_ORIGINS[0] || `http://localhost:${PORT}`;
+const FRONTEND_URL = new URL(configuredFrontendUrl);
+if (!["http:", "https:"].includes(FRONTEND_URL.protocol)) {
+  throw new Error("FRONTEND_URL must use HTTP or HTTPS.");
+}
 
 const databasePath = process.env.DATABASE_PATH || path.join(__dirname, "data", "chessonline.sqlite");
 fs.mkdirSync(path.dirname(databasePath), { recursive: true });
@@ -49,7 +77,11 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY,
     username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    username_key TEXT,
     password_hash TEXT NOT NULL,
+    email TEXT COLLATE NOCASE,
+    email_verified INTEGER NOT NULL DEFAULT 0,
+    token_version INTEGER NOT NULL DEFAULT 0,
     experience INTEGER NOT NULL DEFAULT 0,
     win_streak INTEGER NOT NULL DEFAULT 0,
     bot_experience INTEGER NOT NULL DEFAULT 0,
@@ -74,6 +106,13 @@ db.exec(`
     black_xp INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
+  CREATE TABLE IF NOT EXISTS account_tokens (
+    token_hash TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    purpose TEXT NOT NULL CHECK (purpose IN ('verify-email', 'reset-password')),
+    email TEXT COLLATE NOCASE,
+    expires_at INTEGER NOT NULL
+  );
 `);
 
 function ensureColumn(table, column, definition) {
@@ -94,12 +133,53 @@ ensureColumn("accounts", "experience", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("accounts", "win_streak", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("accounts", "bot_experience", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("accounts", "bot_win_streak", "INTEGER NOT NULL DEFAULT 0");
+ensureColumn("accounts", "username_key", "TEXT");
+ensureColumn("accounts", "email", "TEXT COLLATE NOCASE");
+ensureColumn("accounts", "email_verified", "INTEGER NOT NULL DEFAULT 0");
+ensureColumn("accounts", "token_version", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("games", "white_xp", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("games", "black_xp", "INTEGER NOT NULL DEFAULT 0");
 removeColumn("accounts", "rating");
+const updateUsernameKey = db.prepare("UPDATE accounts SET username_key = ? WHERE id = ?");
+for (const account of db.prepare("SELECT id, username FROM accounts WHERE username_key IS NULL").all()) {
+  updateUsernameKey.run(normalizeUsername(account.username), account.id);
+}
+db.exec(`
+  CREATE UNIQUE INDEX IF NOT EXISTS accounts_username_key_unique ON accounts(username_key);
+  CREATE UNIQUE INDEX IF NOT EXISTS accounts_email_unique ON accounts(email COLLATE NOCASE) WHERE email IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS account_tokens_expiry ON account_tokens(expires_at);
+  CREATE UNIQUE INDEX IF NOT EXISTS account_tokens_pending_email_unique
+    ON account_tokens(email COLLATE NOCASE) WHERE purpose = 'verify-email';
+  CREATE INDEX IF NOT EXISTS friendships_by_friend ON friendships(friend_id, status, created_at);
+`);
 
 const app = express();
 app.disable("x-powered-by");
+app.set("trust proxy", 1);
+const requestBuckets = new Map();
+function rateLimit(limit, windowMs) {
+  return (req, res, next) => {
+    const now = Date.now();
+    const key = `${req.ip}:${req.path}`;
+    const bucket = requestBuckets.get(key);
+    const timestamps = (bucket?.timestamps || []).filter((timestamp) => now - timestamp < windowMs);
+    if (timestamps.length >= limit) {
+      res.setHeader("Retry-After", String(Math.ceil((windowMs - (now - timestamps[0])) / 1000)));
+      return res.status(429).json({ error: "Too many attempts. Please wait and try again." });
+    }
+    timestamps.push(now);
+    requestBuckets.set(key, { timestamps, windowMs });
+    if (requestBuckets.size > 5000) {
+      for (const [bucketKey, entries] of requestBuckets) {
+        if (!entries.timestamps.some((timestamp) => now - timestamp < entries.windowMs)) {
+          requestBuckets.delete(bucketKey);
+        }
+      }
+    }
+    next();
+  };
+}
+
 function isSameOriginRequest(req, origin) {
   let parsedOrigin;
   try {
@@ -152,6 +232,8 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: CLIENT_ORIGINS.length ? CLIENT_ORIGINS : true } });
 const games = new Map();
 const botGames = new Map();
+const challenges = new Map();
+const pendingChallenges = new Map();
 const queue = [];
 const userSockets = new Map();
 
@@ -173,19 +255,63 @@ function publicAccount(account) {
 function sessionAccount(account) {
   return {
     ...publicAccount(account),
-    isAdmin: Boolean(ADMIN_USERNAME && account.username.toLowerCase() === ADMIN_USERNAME)
+    isAdmin: Boolean(ADMIN_USERNAME && normalizeUsername(account.username) === ADMIN_USERNAME),
+    email: account.email || "",
+    emailVerified: Boolean(account.email_verified)
   };
 }
 
 function getAccountById(id) {
   return db.prepare(`
-    SELECT id, username, experience, win_streak, bot_experience, bot_win_streak
+    SELECT id, username, username_key, email, email_verified, token_version,
+      experience, win_streak, bot_experience, bot_win_streak
     FROM accounts WHERE id = ?
   `).get(id);
 }
 
+function hashOpaqueToken(token) {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+function createAccountToken(accountId, purpose, email = null) {
+  db.prepare("DELETE FROM account_tokens WHERE expires_at <= ?").run(Date.now());
+  db.prepare("DELETE FROM account_tokens WHERE account_id = ? AND purpose = ?").run(accountId, purpose);
+  const token = crypto.randomBytes(32).toString("base64url");
+  const expiresAt = Date.now() + (purpose === "verify-email" ? 24 : 1) * 60 * 60 * 1000;
+  db.prepare(`
+    INSERT INTO account_tokens (token_hash, account_id, purpose, email, expires_at)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(hashOpaqueToken(token), accountId, purpose, email, expiresAt);
+  return token;
+}
+
+function emailLink(parameter, token) {
+  const url = new URL(FRONTEND_URL);
+  url.searchParams.set(parameter, token);
+  return url.href;
+}
+
+async function sendVerificationEmail(account, email, token = createAccountToken(account.id, "verify-email", email)) {
+  await mailTransport.sendMail({
+    from: SMTP_FROM,
+    to: email,
+    subject: "Verify your ChessOnline recovery email",
+    text: `Hi ${account.username},\n\nVerify this address for ChessOnline account recovery:\n${emailLink("verifyEmail", token)}\n\nThis link expires in 24 hours. If you did not request this, you can ignore this message.`
+  });
+}
+
+async function sendPasswordResetEmail(account) {
+  const token = createAccountToken(account.id, "reset-password");
+  await mailTransport.sendMail({
+    from: SMTP_FROM,
+    to: account.email,
+    subject: "Reset your ChessOnline password",
+    text: `Use this link to reset the password for ${account.username}:\n${emailLink("resetPassword", token)}\n\nThis link expires in one hour. If you did not request this, you can ignore this message.`
+  });
+}
+
 function signToken(account) {
-  return jwt.sign({ sub: account.id }, JWT_SECRET, { expiresIn: "7d" });
+  return jwt.sign({ sub: account.id, ver: account.token_version || 0 }, JWT_SECRET, { expiresIn: "7d" });
 }
 
 function auth(req, res, next) {
@@ -194,6 +320,7 @@ function auth(req, res, next) {
     const claims = jwt.verify(token, JWT_SECRET);
     const account = getAccountById(claims.sub);
     if (!account) return res.status(401).json({ error: "Account not found." });
+    if ((claims.ver || 0) !== account.token_version) return res.status(401).json({ error: "Please sign in again." });
     req.account = account;
     next();
   } catch {
@@ -202,7 +329,7 @@ function auth(req, res, next) {
 }
 
 function requireAdmin(req, res, next) {
-  if (!ADMIN_USERNAME || req.account.username.toLowerCase() !== ADMIN_USERNAME) {
+  if (!ADMIN_USERNAME || normalizeUsername(req.account.username) !== ADMIN_USERNAME) {
     return res.status(403).json({ error: "Admin access required." });
   }
   next();
@@ -225,44 +352,208 @@ function requireAdminKey(req, res, next) {
   next();
 }
 
-function validUsername(value) {
-  return typeof value === "string" && /^[a-zA-Z0-9_]{3,18}$/.test(value);
-}
-
-app.post("/api/auth/register", async (req, res) => {
-  const { username, password } = req.body || {};
+app.post("/api/auth/register", rateLimit(10, 60 * 60 * 1000), async (req, res) => {
+  const { username, password, email: submittedEmail } = req.body || {};
   if (!validUsername(username)) {
     return res.status(400).json({ error: "Username must be 3–18 letters, numbers, or underscores." });
   }
-  if (typeof password !== "string" || password.length < 8 || password.length > 72) {
+  if (isOffensiveUsername(username)) {
+    return res.status(400).json({ error: "Choose a username that follows the community guidelines." });
+  }
+  if (typeof password !== "string" || password.length < 8 || Buffer.byteLength(password, "utf8") > 72) {
     return res.status(400).json({ error: "Password must be between 8 and 72 characters." });
   }
+  let email = null;
+  if (submittedEmail !== undefined && submittedEmail !== null && submittedEmail !== "") {
+    if (typeof submittedEmail !== "string" || !validEmail(submittedEmail.trim())) {
+      return res.status(400).json({ error: "Enter a valid recovery email address." });
+    }
+    if (!mailTransport) {
+      return res.status(503).json({ error: "Email delivery is not configured. Leave email blank or try again later." });
+    }
+    email = normalizeEmail(submittedEmail);
+  }
+  const usernameKey = normalizeUsername(username);
+  if (db.prepare("SELECT 1 FROM accounts WHERE username_key = ?").get(usernameKey)) {
+    return res.status(409).json({ error: "That username is already taken." });
+  }
+  if (email && (
+    db.prepare("SELECT 1 FROM accounts WHERE email = ? COLLATE NOCASE").get(email) ||
+    db.prepare(`
+      SELECT 1 FROM account_tokens
+      WHERE email = ? COLLATE NOCASE AND purpose = 'verify-email' AND expires_at > ?
+    `).get(email, Date.now())
+  )) {
+    return res.status(409).json({ error: "That email address is already associated with an account." });
+  }
+
   const id = crypto.randomUUID();
   try {
     const passwordHash = await bcrypt.hash(password, 12);
-    db.prepare("INSERT INTO accounts (id, username, password_hash) VALUES (?, ?, ?)")
-      .run(id, username, passwordHash);
+    let verificationToken;
+    db.transaction(() => {
+      db.prepare("INSERT INTO accounts (id, username, username_key, password_hash) VALUES (?, ?, ?, ?)")
+        .run(id, username, usernameKey, passwordHash);
+      if (email) verificationToken = createAccountToken(id, "verify-email", email);
+    })();
     const account = getAccountById(id);
+    if (email) {
+      try {
+        await sendVerificationEmail(account, email, verificationToken);
+      } catch (error) {
+        db.prepare("DELETE FROM accounts WHERE id = ?").run(id);
+        console.error("Recovery email delivery failed:", error);
+        return res.status(503).json({ error: "Could not send the verification email. No account was created; try again later." });
+      }
+    }
     res.status(201).json({ token: signToken(account), account: sessionAccount(account) });
   } catch (error) {
-    if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
-      return res.status(409).json({ error: "That username is already taken." });
+    if (error.code === "SQLITE_CONSTRAINT_UNIQUE" || error.code === "SQLITE_CONSTRAINT_PRIMARYKEY") {
+      return res.status(409).json({ error: "That username or email address is already associated with an account." });
     }
     console.error("Registration failed:", error);
     res.status(500).json({ error: "Could not create your account." });
   }
 });
 
-app.post("/api/auth/login", async (req, res) => {
+app.post("/api/auth/login", rateLimit(20, 15 * 60 * 1000), async (req, res) => {
   const { username, password } = req.body || {};
   if (typeof username !== "string" || typeof password !== "string") {
     return res.status(400).json({ error: "Enter your username and password." });
   }
-  const account = db.prepare("SELECT * FROM accounts WHERE username = ? COLLATE NOCASE").get(username);
+  const usernameKey = normalizeUsername(username);
+  const account = db.prepare("SELECT * FROM accounts WHERE username_key = ?").get(usernameKey);
   if (!account || !(await bcrypt.compare(password, account.password_hash))) {
     return res.status(401).json({ error: "Incorrect username or password." });
   }
   res.json({ token: signToken(account), account: sessionAccount(account) });
+});
+
+app.post("/api/account/email", auth, rateLimit(5, 60 * 60 * 1000), async (req, res) => {
+  const submittedEmail = req.body?.email;
+  if (typeof submittedEmail !== "string" || !validEmail(submittedEmail.trim())) {
+    return res.status(400).json({ error: "Enter a valid recovery email address." });
+  }
+  if (!mailTransport) return res.status(503).json({ error: "Email delivery is not configured yet." });
+  const email = normalizeEmail(submittedEmail);
+  if (email === req.account.email && req.account.email_verified) {
+    return res.status(409).json({ error: "That recovery email is already verified." });
+  }
+  const existing = db.prepare(`
+    SELECT id FROM accounts WHERE email = ? COLLATE NOCASE AND email_verified = 1 AND id != ?
+  `).get(email, req.account.id);
+  if (existing) return res.status(409).json({ error: "That email address is already associated with an account." });
+
+  try {
+    await sendVerificationEmail(req.account, email);
+    res.json({ message: "Check your inbox for the recovery email verification link." });
+  } catch (error) {
+    db.prepare("DELETE FROM account_tokens WHERE account_id = ? AND purpose = 'verify-email'").run(req.account.id);
+    if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
+      return res.status(409).json({ error: "That email address already has a pending verification." });
+    }
+    console.error("Recovery email delivery failed:", error);
+    res.status(503).json({ error: "Could not send the verification email. Try again later." });
+  }
+});
+
+app.post("/api/auth/verify-email", rateLimit(10, 60 * 60 * 1000), (req, res) => {
+  const token = req.body?.token;
+  if (typeof token !== "string" || token.length > 200) {
+    return res.status(400).json({ error: "This verification link is invalid or expired." });
+  }
+  const tokenRow = db.prepare(`
+    SELECT token_hash, account_id, email FROM account_tokens
+    WHERE token_hash = ? AND purpose = 'verify-email' AND expires_at > ?
+  `).get(hashOpaqueToken(token), Date.now());
+  if (!tokenRow || !tokenRow.email) {
+    return res.status(400).json({ error: "This verification link is invalid or expired." });
+  }
+  try {
+    db.transaction(() => {
+      db.prepare("UPDATE accounts SET email = ?, email_verified = 1 WHERE id = ?")
+        .run(tokenRow.email, tokenRow.account_id);
+      db.prepare("DELETE FROM account_tokens WHERE account_id = ? AND purpose = 'verify-email'")
+        .run(tokenRow.account_id);
+    })();
+  } catch (error) {
+    if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
+      return res.status(409).json({ error: "That email address is already associated with an account." });
+    }
+    throw error;
+  }
+  res.json({ verified: true, message: "Your recovery email is verified." });
+});
+
+app.post("/api/auth/forgot-username", rateLimit(5, 60 * 60 * 1000), async (req, res) => {
+  const submittedEmail = req.body?.email;
+  if (typeof submittedEmail !== "string" || !validEmail(submittedEmail.trim())) {
+    return res.status(400).json({ error: "Enter a valid email address." });
+  }
+  if (!mailTransport) return res.status(503).json({ error: "Email recovery is not configured yet." });
+  const email = normalizeEmail(submittedEmail);
+  const account = db.prepare(`
+    SELECT username FROM accounts WHERE email = ? COLLATE NOCASE AND email_verified = 1
+  `).get(email);
+  if (account) {
+    try {
+      await mailTransport.sendMail({
+        from: SMTP_FROM,
+        to: email,
+        subject: "Your ChessOnline username",
+        text: `Your ChessOnline username is: ${account.username}\n\nIf you did not request this, you can ignore this message.`
+      });
+    } catch (error) {
+      console.error("Username recovery email delivery failed:", error);
+    }
+  }
+  res.json({ message: "If that address is verified, your username has been sent to it." });
+});
+
+app.post("/api/auth/forgot-password", rateLimit(5, 60 * 60 * 1000), async (req, res) => {
+  const { username, email: submittedEmail } = req.body || {};
+  if (typeof username !== "string" || typeof submittedEmail !== "string" ||
+      !validEmail(submittedEmail.trim())) {
+    return res.status(400).json({ error: "Enter your username and a valid email address." });
+  }
+  if (!mailTransport) return res.status(503).json({ error: "Email recovery is not configured yet." });
+  const account = db.prepare(`
+    SELECT id, username, email FROM accounts
+    WHERE username_key = ? AND email = ? COLLATE NOCASE AND email_verified = 1
+  `).get(normalizeUsername(username), normalizeEmail(submittedEmail));
+  if (account) {
+    try {
+      await sendPasswordResetEmail(account);
+    } catch (error) {
+      db.prepare("DELETE FROM account_tokens WHERE account_id = ? AND purpose = 'reset-password'").run(account.id);
+      console.error("Password recovery email delivery failed:", error);
+    }
+  }
+  res.json({ message: "If those details match a verified account, a password reset link has been sent." });
+});
+
+app.post("/api/auth/reset-password", rateLimit(10, 60 * 60 * 1000), async (req, res) => {
+  const { token, password } = req.body || {};
+  if (typeof token !== "string" || token.length > 200 ||
+      typeof password !== "string" || password.length < 8 || Buffer.byteLength(password, "utf8") > 72) {
+    return res.status(400).json({ error: "Enter a valid reset link and a password between 8 and 72 characters." });
+  }
+  const tokenRow = db.prepare(`
+    SELECT account_id FROM account_tokens
+    WHERE token_hash = ? AND purpose = 'reset-password' AND expires_at > ?
+  `).get(hashOpaqueToken(token), Date.now());
+  if (!tokenRow) return res.status(400).json({ error: "This reset link is invalid or expired." });
+  const passwordHash = await bcrypt.hash(password, 12);
+  db.transaction(() => {
+    db.prepare("UPDATE accounts SET password_hash = ?, token_version = token_version + 1 WHERE id = ?")
+      .run(passwordHash, tokenRow.account_id);
+    db.prepare("DELETE FROM account_tokens WHERE account_id = ? AND purpose = 'reset-password'")
+      .run(tokenRow.account_id);
+  })();
+  for (const socketId of userSockets.get(tokenRow.account_id) || []) {
+    io.sockets.sockets.get(socketId)?.disconnect(true);
+  }
+  res.json({ message: "Your password has been reset. You can now sign in." });
 });
 
 app.get("/api/me", auth, (req, res) => res.json({ account: sessionAccount(req.account) }));
@@ -361,8 +652,7 @@ app.post("/api/bot/matches", auth, (req, res) => {
   removeExpiredBotGames();
   const existingGame = [...botGames.values()].find((game) => game.userId === req.account.id);
   if (existingGame) return res.json(botMatchPayload(existingGame));
-  if (queue.some((entry) => entry.userId === req.account.id) ||
-      [...games.values()].some((game) => !game.finished && game.players[req.account.id])) {
+  if (playerIsBusy(req.account.id)) {
     return res.status(409).json({ error: "Finish your current game before starting a bot game." });
   }
 
@@ -438,11 +728,11 @@ app.get("/api/friends", auth, (req, res) => {
 
 app.post("/api/friends", auth, (req, res) => {
   const { username } = req.body || {};
-  if (typeof username !== "string") return res.status(400).json({ error: "Enter a username." });
+  if (!validUsername(username)) return res.status(400).json({ error: "Enter a valid username." });
   const friend = db.prepare(`
     SELECT id, username, experience, win_streak
-    FROM accounts WHERE username = ? COLLATE NOCASE
-  `).get(username.trim());
+    FROM accounts WHERE username_key = ?
+  `).get(normalizeUsername(username));
   if (!friend) return res.status(404).json({ error: "No account found with that username." });
   if (friend.id === req.account.id) return res.status(400).json({ error: "You cannot add yourself." });
   const existing = db.prepare(`
@@ -562,11 +852,46 @@ function matchPlayers(first, second) {
   }
 }
 
+function playerIsBusy(userId, ignoreChallengeId = null) {
+  return queue.some((entry) => entry.userId === userId) ||
+    [...botGames.values()].some((game) => game.userId === userId) ||
+    [...games.values()].some((game) => !game.finished && game.players[userId]) ||
+    (pendingChallenges.has(userId) && pendingChallenges.get(userId) !== ignoreChallengeId);
+}
+
+function areMutualFriends(firstId, secondId) {
+  return Boolean(db.prepare(`
+    SELECT 1 FROM friendships
+    WHERE status = 'accepted'
+      AND ((user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?))
+  `).get(firstId, secondId, secondId, firstId));
+}
+
+function activeSocketFor(userId) {
+  for (const socketId of userSockets.get(userId) || []) {
+    const socket = io.sockets.sockets.get(socketId);
+    if (socket) return { socketId, socket };
+  }
+  return null;
+}
+
+function clearChallenge(challenge) {
+  clearTimeout(challenge.timer);
+  challenges.delete(challenge.id);
+  if (pendingChallenges.get(challenge.challengerId) === challenge.id) {
+    pendingChallenges.delete(challenge.challengerId);
+  }
+  if (pendingChallenges.get(challenge.challengedId) === challenge.id) {
+    pendingChallenges.delete(challenge.challengedId);
+  }
+}
+
 io.use((socket, next) => {
   try {
     const claims = jwt.verify(socket.handshake.auth?.token, JWT_SECRET);
     const account = getAccountById(claims.sub);
     if (!account) return next(new Error("Please sign in again."));
+    if ((claims.ver || 0) !== account.token_version) return next(new Error("Please sign in again."));
     socket.account = account;
     next();
   } catch {
@@ -604,9 +929,7 @@ io.on("connection", (socket) => {
       socket.emit("match:error", { error: "Choose a supported time control." });
       return;
     }
-    if (queue.some((entry) => entry.userId === account.id) ||
-        [...botGames.values()].some((game) => game.userId === account.id) ||
-        [...games.values()].some((game) => !game.finished && game.players[account.id])) {
+    if (playerIsBusy(account.id)) {
       socket.emit("match:error", { error: "You already have a match or game in progress." });
       return;
     }
@@ -634,6 +957,106 @@ io.on("connection", (socket) => {
     const index = queue.findIndex((entry) => entry.socketId === socket.id);
     if (index >= 0) queue.splice(index, 1);
     socket.emit("match:left");
+  });
+
+  socket.on("challenge:send", ({ friendId, timeControl = 600_000 } = {}) => {
+    if (typeof friendId !== "string" || friendId === account.id ||
+        ![180_000, 600_000].includes(timeControl)) {
+      socket.emit("challenge:error", { error: "Choose an online friend and a supported time control." });
+      return;
+    }
+    if (!areMutualFriends(account.id, friendId)) {
+      socket.emit("challenge:error", { error: "You can only challenge a friend who has accepted your request." });
+      return;
+    }
+    if (playerIsBusy(account.id) || playerIsBusy(friendId)) {
+      socket.emit("challenge:error", { error: "You or your friend already has a game, queue, or challenge in progress." });
+      return;
+    }
+    if (!activeSocketFor(friendId)) {
+      socket.emit("challenge:error", { error: "That friend is currently offline." });
+      return;
+    }
+
+    const challenge = {
+      id: crypto.randomUUID(),
+      challengerId: account.id,
+      challengedId: friendId,
+      timeControl,
+      createdAt: Date.now()
+    };
+    challenges.set(challenge.id, challenge);
+    pendingChallenges.set(challenge.challengerId, challenge.id);
+    pendingChallenges.set(challenge.challengedId, challenge.id);
+    for (const socketId of userSockets.get(friendId) || []) {
+      io.to(socketId).emit("challenge:incoming", {
+        challengeId: challenge.id,
+        challenger: publicAccount(getAccountById(account.id)),
+        timeControl
+      });
+    }
+    socket.emit("challenge:sent", {
+      challengeId: challenge.id,
+      username: getAccountById(friendId).username
+    });
+    challenge.timer = setTimeout(() => {
+      clearChallenge(challenge);
+      for (const socketId of userSockets.get(challenge.challengerId) || []) {
+        io.to(socketId).emit("challenge:expired", { challengeId: challenge.id });
+      }
+      for (const socketId of userSockets.get(challenge.challengedId) || []) {
+        io.to(socketId).emit("challenge:expired", { challengeId: challenge.id });
+      }
+    }, 60_000).unref();
+  });
+
+  socket.on("challenge:respond", ({ challengeId, accept } = {}) => {
+    const challenge = challenges.get(challengeId);
+    if (!challenge || challenge.challengedId !== account.id || typeof accept !== "boolean") {
+      socket.emit("challenge:error", { error: "That challenge is no longer available." });
+      return;
+    }
+    if (Date.now() - challenge.createdAt >= 60_000) {
+      clearChallenge(challenge);
+      socket.emit("challenge:expired", { challengeId });
+      return;
+    }
+    if (!areMutualFriends(challenge.challengerId, challenge.challengedId)) {
+      clearChallenge(challenge);
+      socket.emit("challenge:error", { error: "You must still be accepted friends to start this game." });
+      return;
+    }
+    if (!accept) {
+      clearChallenge(challenge);
+      for (const socketId of userSockets.get(challenge.challengerId) || []) {
+        io.to(socketId).emit("challenge:declined", { username: account.username, challengeId });
+      }
+      return;
+    }
+
+    const challenger = activeSocketFor(challenge.challengerId);
+    if (!challenger || playerIsBusy(challenge.challengerId, challenge.id) ||
+        playerIsBusy(account.id, challenge.id)) {
+      clearChallenge(challenge);
+      socket.emit("challenge:error", { error: "The challenge can no longer be started." });
+      return;
+    }
+    clearChallenge(challenge);
+    matchPlayers({
+      userId: challenge.challengerId,
+      socketId: challenger.socketId,
+      socket: challenger.socket,
+      timeControl: challenge.timeControl,
+      rank: rankForExperience(getAccountById(challenge.challengerId).experience).level,
+      queuedAt: Date.now()
+    }, {
+      userId: account.id,
+      socketId: socket.id,
+      socket,
+      timeControl: challenge.timeControl,
+      rank: rankForExperience(account.experience).level,
+      queuedAt: Date.now()
+    });
   });
 
   socket.on("game:resign", ({ gameId } = {}) => {

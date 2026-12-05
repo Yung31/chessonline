@@ -26,6 +26,10 @@ const state = {
   queueTimer: null,
   authMode: "register",
   friends: [],
+  incomingFriends: [],
+  outgoingFriends: [],
+  activeChallenge: null,
+  recoveryToken: null,
   adminUsers: [],
   botAfterAuth: false,
   queueAfterAuth: false,
@@ -64,6 +68,36 @@ function setAuthModal(open) {
 function setFriendModal(open) {
   $("#friend-modal-backdrop").classList.toggle("hidden", !open);
   if (open) setTimeout(() => $("#friend-username").focus(), 0);
+}
+
+function setFriendsDrawer(open) {
+  const drawer = $("#friends-drawer");
+  drawer.classList.toggle("open", open);
+  drawer.setAttribute("aria-hidden", String(!open));
+  $("#friends-drawer-backdrop").classList.toggle("hidden", !open);
+  $("#friends-toggle").setAttribute("aria-expanded", String(open));
+  if (open && state.token) loadFriends();
+}
+
+function setRecoveryModal(mode) {
+  const backdrop = $("#recovery-modal-backdrop");
+  const forms = {
+    username: $("#forgot-username-form"),
+    password: $("#forgot-password-form"),
+    reset: $("#reset-password-form")
+  };
+  Object.entries(forms).forEach(([name, form]) => form.classList.toggle("hidden", name !== mode));
+  $("#recovery-title").innerHTML = mode === "username"
+    ? 'Find your<br><span class="headline-accent">username.</span>'
+    : mode === "password"
+      ? 'Reset your<br><span class="headline-accent">password.</span>'
+      : 'Choose a new<br><span class="headline-accent">password.</span>';
+  $("#recovery-intro").textContent = mode === "reset"
+    ? "Choose a new password for your account."
+    : "We’ll send the recovery details to your verified email address.";
+  backdrop.classList.remove("hidden");
+  const firstInput = forms[mode]?.querySelector("input");
+  if (firstInput) setTimeout(() => firstInput.focus(), 0);
 }
 
 function setAdminModal(open) {
@@ -653,6 +687,36 @@ function setUpSocket() {
   state.socket.on("presence:count", ({ count }) => {
     $("#online-count").textContent = Number(count).toLocaleString();
   });
+  state.socket.on("challenge:incoming", ({ challengeId, challenger, timeControl }) => {
+    state.activeChallenge = { id: challengeId, incoming: true };
+    renderFriends();
+    $("#challenge-message").textContent = `${challenger.username} challenged you to a ${timeControl === 180_000 ? "3-minute blitz" : "10-minute rapid"} game.`;
+    $("#challenge-modal-backdrop").classList.remove("hidden");
+  });
+  state.socket.on("challenge:sent", ({ challengeId, username }) => {
+    state.activeChallenge = { id: challengeId, incoming: false };
+    renderFriends();
+    toast(`Challenge sent to ${username}. Waiting for a response.`);
+  });
+  state.socket.on("challenge:declined", ({ username }) => {
+    state.activeChallenge = null;
+    renderFriends();
+    toast(`${username} declined your challenge.`);
+  });
+  state.socket.on("challenge:expired", ({ challengeId }) => {
+    if (state.activeChallenge?.id === challengeId) {
+      state.activeChallenge = null;
+      renderFriends();
+      $("#challenge-modal-backdrop").classList.add("hidden");
+      toast("The friend challenge expired.");
+    }
+  });
+  state.socket.on("challenge:error", ({ error }) => {
+    state.activeChallenge = null;
+    renderFriends();
+    $("#challenge-modal-backdrop").classList.add("hidden");
+    toast(error);
+  });
   state.socket.on("match:queued", () => { if (!state.queuedAt) setMatchmaking(true); });
   state.socket.on("match:error", ({ error }) => { setMatchmaking(false); toast(error); });
   state.socket.on("match:left", () => setMatchmaking(false));
@@ -794,53 +858,25 @@ async function loadFriends() {
   try {
     const data = await api("/api/friends");
     state.friends = data.friends;
+    state.incomingFriends = data.incoming;
+    state.outgoingFriends = data.outgoing;
     renderFriends();
-    const incoming = $("#incoming-requests");
-    incoming.replaceChildren();
-    if (data.incoming.length) {
-      const heading = document.createElement("p");
-      heading.className = "incoming-heading";
-      heading.textContent = "FRIEND REQUESTS";
-      incoming.append(heading);
-      data.incoming.forEach((friend) => {
-        const row = document.createElement("div");
-        row.className = "incoming-row";
-        const name = document.createElement("span");
-        name.textContent = `${friend.username} · ${friend.rank.name}`;
-        const accept = document.createElement("button");
-        accept.className = "text-button accept-button";
-        accept.textContent = "Accept";
-        accept.addEventListener("click", async () => {
-          try {
-            await api(`/api/friends/${encodeURIComponent(friend.id)}/accept`, { method: "POST" });
-            toast(`You and ${friend.username} are now friends.`);
-            await loadFriends();
-          } catch (error) { toast(error.message); }
-        });
-        row.append(name, accept);
-        incoming.append(row);
-      });
-    }
-    if (data.outgoing.length) {
-      const outgoing = document.createElement("p");
-      outgoing.className = "outgoing-note";
-      outgoing.textContent = `REQUEST SENT TO ${data.outgoing.map((friend) => friend.username).join(", ").toUpperCase()}`;
-      $("#friends-list").append(outgoing);
-    }
   } catch (error) { toast(error.message); }
 }
 
 function renderFriends() {
-  const list = $("#friends-list");
-  list.replaceChildren();
-  if (!state.friends.length) {
-    const empty = document.createElement("div");
-    empty.className = "friends-empty";
-    empty.innerHTML = "<span>♙</span><b>No friends yet.</b><small>Sign in to add players by username.</small>";
-    list.append(empty);
-    return;
-  }
-  state.friends.slice(0, 5).forEach((friend, index) => {
+  const renderAccepted = (list, friends, limit = Infinity) => {
+    list.replaceChildren();
+    if (!friends.length) {
+      const empty = document.createElement("div");
+      empty.className = "friends-empty";
+      empty.innerHTML = state.account
+        ? "<span>♙</span><b>No friends yet.</b><small>Add a friend by username to play together.</small>"
+        : "<span>♙</span><b>Sign in to see friends.</b><small>Challenge accepted friends to a game.</small>";
+      list.append(empty);
+      return;
+    }
+    friends.slice(0, limit).forEach((friend, index) => {
     const row = document.createElement("div");
     row.className = "friend-row";
     const avatar = document.createElement("div");
@@ -868,19 +904,198 @@ function renderFriends() {
     presence.className = `friend-presence ${friend.online ? "online" : ""}`;
     presence.innerHTML = `<i></i>${friend.online ? "Online" : "Offline"}`;
     row.append(avatar, identity, presence);
+    if (list.id === "drawer-friends-list") {
+      const actions = document.createElement("div");
+      actions.className = "friend-actions";
+      const challenge = document.createElement("button");
+      challenge.type = "button";
+      challenge.className = "text-button friend-challenge";
+      challenge.textContent = "Challenge";
+      challenge.disabled = !friend.online || !!state.gameId || !!state.queuedAt || !!state.activeChallenge;
+      challenge.addEventListener("click", () => {
+        if (!state.socket?.connected) return toast("Connect to the game server before challenging a friend.");
+        state.activeChallenge = { incoming: false, pending: true };
+        renderFriends();
+        state.socket.emit("challenge:send", { friendId: friend.id, timeControl: state.timeControl });
+      });
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "text-button friend-remove";
+      remove.textContent = "Remove";
+      remove.addEventListener("click", async () => {
+        try {
+          await api(`/api/friends/${encodeURIComponent(friend.id)}`, { method: "DELETE" });
+          toast(`${friend.username} removed from your friends.`);
+          await loadFriends();
+        } catch (error) { toast(error.message); }
+      });
+      actions.append(challenge, remove);
+      row.append(actions);
+    }
     list.append(row);
+    });
+  };
+  renderAccepted($("#friends-list"), state.friends, 5);
+  renderAccepted($("#drawer-friends-list"), state.friends);
+  $("#friend-count").textContent = String(state.friends.length);
+
+  const incomingList = $("#drawer-incoming-requests");
+  incomingList.replaceChildren();
+  $("#incoming-count").textContent = String(state.incomingFriends.length);
+  if (!state.incomingFriends.length) {
+    const empty = document.createElement("p");
+    empty.className = "drawer-empty";
+    empty.textContent = "No incoming requests.";
+    incomingList.append(empty);
+  }
+  state.incomingFriends.forEach((friend) => {
+    const row = document.createElement("div");
+    row.className = "request-row";
+    const name = document.createElement("strong");
+    name.textContent = friend.username;
+    const actions = document.createElement("div");
+    actions.className = "request-actions";
+    const accept = document.createElement("button");
+    accept.type = "button";
+    accept.className = "text-button accept-button";
+    accept.textContent = "Accept";
+    accept.addEventListener("click", async () => {
+      try {
+        await api(`/api/friends/${encodeURIComponent(friend.id)}/accept`, { method: "POST" });
+        toast(`You and ${friend.username} are now friends.`);
+        await loadFriends();
+      } catch (error) { toast(error.message); }
+    });
+    const decline = document.createElement("button");
+    decline.type = "button";
+    decline.className = "text-button friend-remove";
+    decline.textContent = "Decline";
+    decline.addEventListener("click", async () => {
+      try {
+        await api(`/api/friends/${encodeURIComponent(friend.id)}`, { method: "DELETE" });
+        await loadFriends();
+      } catch (error) { toast(error.message); }
+    });
+    actions.append(accept, decline);
+    row.append(name, actions);
+    incomingList.append(row);
   });
+
+  const outgoingList = $("#drawer-outgoing-requests");
+  outgoingList.replaceChildren();
+  $("#outgoing-count").textContent = String(state.outgoingFriends.length);
+  if (!state.outgoingFriends.length) {
+    const empty = document.createElement("p");
+    empty.className = "drawer-empty";
+    empty.textContent = "No sent requests.";
+    outgoingList.append(empty);
+  }
+  state.outgoingFriends.forEach((friend) => {
+    const row = document.createElement("div");
+    row.className = "request-row";
+    const name = document.createElement("strong");
+    name.textContent = friend.username;
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "text-button friend-remove";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", async () => {
+      try {
+        await api(`/api/friends/${encodeURIComponent(friend.id)}`, { method: "DELETE" });
+        await loadFriends();
+      } catch (error) { toast(error.message); }
+    });
+    row.append(name, cancel);
+    outgoingList.append(row);
+  });
+}
+
+function updateAccountEmailStatus() {
+  const account = state.account;
+  $("#account-email-status").textContent = account?.emailVerified
+    ? `Verified recovery email: ${account.email}`
+    : account?.email
+      ? "Your recovery email is awaiting verification. Check your inbox for the verification link."
+      : "Add a verified email address to recover your username or reset your password.";
+  $("#account-email").value = account?.email || "";
+}
+
+function openAccountSettings() {
+  if (!state.account) return setAuthModal(true);
+  updateAccountEmailStatus();
+  $("#account-modal-backdrop").classList.remove("hidden");
+}
+
+function signOut() {
+  state.socket?.disconnect();
+  state.socket = null;
+  state.token = null;
+  state.account = null;
+  state.friends = [];
+  state.incomingFriends = [];
+  state.outgoingFriends = [];
+  state.adminUsers = [];
+  state.activeChallenge = null;
+  state.botAfterAuth = false;
+  state.queueAfterAuth = false;
+  state.gameId = null;
+  localStorage.removeItem("chessonline-token");
+  $("#account-modal-backdrop").classList.add("hidden");
+  $("#challenge-modal-backdrop").classList.add("hidden");
+  $("#account-button").classList.add("hidden");
+  $("#admin-open").classList.add("hidden");
+  $("#admin-footer-open").classList.add("hidden");
+  $("#open-auth").classList.remove("hidden");
+  state.adminKey = null;
+  state.progressMode = "online";
+  setMatchmaking(false);
+  setFriendsDrawer(false);
+  resetGame();
+  renderFriends();
+}
+
+async function processEmailLink() {
+  const params = new URLSearchParams(location.search);
+  const verificationToken = params.get("verifyEmail");
+  if (verificationToken) {
+    params.delete("verifyEmail");
+    const remainingParams = params.toString();
+    history.replaceState(null, "", `${location.pathname}${remainingParams ? `?${remainingParams}` : ""}${location.hash}`);
+    try {
+      const result = await api("/api/auth/verify-email", {
+        method: "POST",
+        body: JSON.stringify({ token: verificationToken })
+      });
+      if (state.token) {
+        const { account } = await api("/api/me");
+        state.account = account;
+        updatePlayerBars();
+      }
+      toast(result.message);
+    } catch (error) { toast(error.message); }
+    return;
+  }
+  const resetToken = params.get("resetPassword");
+  if (resetToken) {
+    state.recoveryToken = resetToken;
+    setRecoveryModal("reset");
+  }
 }
 
 async function authenticate(event) {
   event.preventDefault();
   const form = new FormData(event.currentTarget);
   const button = $("#auth-submit");
+  const submittedEmail = String(form.get("email") || "").trim();
   button.disabled = true;
   try {
     const payload = await api(`/api/auth/${state.authMode}`, {
       method: "POST",
-      body: JSON.stringify({ username: form.get("username"), password: form.get("password") })
+      body: JSON.stringify({
+        username: form.get("username"),
+        password: form.get("password"),
+        ...(state.authMode === "register" && submittedEmail ? { email: submittedEmail } : {})
+      })
     });
     state.token = payload.token;
     state.account = payload.account;
@@ -894,7 +1109,9 @@ async function authenticate(event) {
     updatePlayerBars();
     setUpSocket();
     await loadFriends();
-    toast(`Welcome${state.authMode === "register" ? " to ChessOnline" : " back"}, ${state.account.username}.`);
+    toast(submittedEmail && state.authMode === "register"
+      ? `Welcome, ${state.account.username}. Check your email to verify account recovery.`
+      : `Welcome${state.authMode === "register" ? " to ChessOnline" : " back"}, ${state.account.username}.`);
     if (state.botAfterAuth) {
       state.botAfterAuth = false;
       startBotGame();
@@ -953,10 +1170,12 @@ function startQueue() {
 function showAuthMode(mode) {
   state.authMode = mode;
   document.querySelectorAll(".auth-tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.mode === mode));
+  $("#signup-email-field").classList.toggle("hidden", mode !== "register");
+  $(".auth-links").classList.toggle("hidden", mode === "register");
   $("#auth-submit").innerHTML = `${mode === "register" ? "Create account" : "Sign in"} <span class="button-arrow">↗</span>`;
   $("#password").setAttribute("autocomplete", mode === "register" ? "new-password" : "current-password");
   $("#modal-title").innerHTML = mode === "register" ? 'Create an<br><span class="headline-accent">account.</span>' : 'Welcome<br><span class="headline-accent">back.</span>';
-  $(".modal-intro").textContent = mode === "register" ? "Save your rank, find matches, and manage your friends." : "Sign in to access your rank, matches, and friends.";
+  $("#auth-intro").textContent = mode === "register" ? "Save your rank, find matches, and manage your friends." : "Sign in to access your rank, matches, and friends.";
 }
 
 $("#auth-form").addEventListener("submit", authenticate);
@@ -964,6 +1183,41 @@ document.querySelectorAll(".auth-tab").forEach((tab) => tab.addEventListener("cl
 $("#open-auth").addEventListener("click", () => setAuthModal(true));
 $("#modal-close").addEventListener("click", () => setAuthModal(false));
 $("#modal-backdrop").addEventListener("click", (event) => { if (event.target === $("#modal-backdrop")) setAuthModal(false); });
+$("#friends-toggle").addEventListener("click", () => setFriendsDrawer(!$("#friends-drawer").classList.contains("open")));
+$("#friends-drawer-close").addEventListener("click", () => setFriendsDrawer(false));
+$("#friends-drawer-backdrop").addEventListener("click", () => setFriendsDrawer(false));
+$("#drawer-add-friend").addEventListener("click", () => state.account ? setFriendModal(true) : setAuthModal(true));
+$("#forgot-username-open").addEventListener("click", () => {
+  setAuthModal(false);
+  setRecoveryModal("username");
+});
+$("#forgot-password-open").addEventListener("click", () => {
+  setAuthModal(false);
+  setRecoveryModal("password");
+});
+$("#recovery-close").addEventListener("click", () => $("#recovery-modal-backdrop").classList.add("hidden"));
+$("#recovery-modal-backdrop").addEventListener("click", (event) => {
+  if (event.target === $("#recovery-modal-backdrop")) $("#recovery-modal-backdrop").classList.add("hidden");
+});
+$("#account-button").addEventListener("click", openAccountSettings);
+$("#account-modal-close").addEventListener("click", () => $("#account-modal-backdrop").classList.add("hidden"));
+$("#account-modal-backdrop").addEventListener("click", (event) => {
+  if (event.target === $("#account-modal-backdrop")) $("#account-modal-backdrop").classList.add("hidden");
+});
+$("#signout-button").addEventListener("click", signOut);
+$("#challenge-decline").addEventListener("click", () => {
+  if (!state.activeChallenge?.incoming) return;
+  state.socket?.emit("challenge:respond", { challengeId: state.activeChallenge.id, accept: false });
+  state.activeChallenge = null;
+  $("#challenge-modal-backdrop").classList.add("hidden");
+});
+$("#challenge-accept").addEventListener("click", () => {
+  if (!state.activeChallenge?.incoming) return;
+  state.socket?.emit("challenge:respond", { challengeId: state.activeChallenge.id, accept: true });
+  state.activeChallenge = null;
+  $("#challenge-modal-backdrop").classList.add("hidden");
+  toast("Starting your friend match…");
+});
 $("#play-button").addEventListener("click", () => { $("#play-area").scrollIntoView({ behavior: "smooth" }); startQueue(); });
 $("#match-button").addEventListener("click", () => {
   if (state.queuedAt) { state.socket?.emit("match:leave"); setMatchmaking(false); }
@@ -973,9 +1227,9 @@ document.querySelectorAll(".time-option").forEach((option) => option.addEventLis
   state.timeControl = Number(option.dataset.timeControl);
   updateTimeControl();
 }));
-$("#friends-shortcut").addEventListener("click", () => { $("#community-friends").scrollIntoView({ behavior: "smooth" }); if (!state.account) setAuthModal(true); });
-$("#community-friends").addEventListener("click", () => state.account ? setFriendModal(true) : setAuthModal(true));
-$("#friends-footer").addEventListener("click", () => state.account ? setFriendModal(true) : setAuthModal(true));
+$("#friends-shortcut").addEventListener("click", () => setFriendsDrawer(true));
+$("#community-friends").addEventListener("click", () => setFriendsDrawer(true));
+$("#friends-footer").addEventListener("click", () => setFriendsDrawer(true));
 $("#add-friend-open").addEventListener("click", () => state.account ? setFriendModal(true) : setAuthModal(true));
 $("#friend-modal-close").addEventListener("click", () => setFriendModal(false));
 $("#friend-modal-backdrop").addEventListener("click", (event) => { if (event.target === $("#friend-modal-backdrop")) setFriendModal(false); });
@@ -1046,6 +1300,64 @@ $("#friend-form").addEventListener("submit", async (event) => {
     await loadFriends();
   } catch (error) { toast(error.message); }
 });
+$("#forgot-username-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  try {
+    const result = await api("/api/auth/forgot-username", {
+      method: "POST",
+      body: JSON.stringify({ email: form.get("email") })
+    });
+    $("#recovery-modal-backdrop").classList.add("hidden");
+    toast(result.message);
+  } catch (error) { toast(error.message); }
+});
+$("#forgot-password-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  try {
+    const result = await api("/api/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ username: form.get("username"), email: form.get("email") })
+    });
+    $("#recovery-modal-backdrop").classList.add("hidden");
+    toast(result.message);
+  } catch (error) { toast(error.message); }
+});
+$("#reset-password-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!state.recoveryToken) return toast("This password reset link is invalid or expired.");
+  const form = new FormData(event.currentTarget);
+  const button = event.currentTarget.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    const result = await api("/api/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ token: state.recoveryToken, password: form.get("password") })
+    });
+    state.recoveryToken = null;
+    $("#recovery-modal-backdrop").classList.add("hidden");
+    history.replaceState(null, "", `${location.pathname}${location.hash}`);
+    showAuthMode("login");
+    setAuthModal(true);
+    toast(result.message);
+  } catch (error) { toast(error.message); }
+  finally { button.disabled = false; }
+});
+$("#account-email-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  const button = event.currentTarget.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    const result = await api("/api/account/email", {
+      method: "POST",
+      body: JSON.stringify({ email: form.get("email") })
+    });
+    toast(result.message);
+  } catch (error) { toast(error.message); }
+  finally { button.disabled = false; }
+});
 $("#flip-board").addEventListener("click", () => {
   state.orientation = state.orientation === "white" ? "black" : "white";
   boardElement.classList.toggle("board-flipped", state.orientation === "black");
@@ -1066,41 +1378,25 @@ $("#resign-button").addEventListener("click", () => {
   state.socket?.emit("game:resign", { gameId: state.gameId });
 });
 $("#bot-button").addEventListener("click", startBotGame);
-$("#account-button").addEventListener("click", () => {
-  if (!confirm("Sign out of ChessOnline?")) return;
-  state.socket?.disconnect();
-  state.socket = null;
-  state.token = null;
-  state.account = null;
-  state.friends = [];
-  state.adminUsers = [];
-  state.botAfterAuth = false;
-  state.queueAfterAuth = false;
-  state.gameId = null;
-  localStorage.removeItem("chessonline-token");
-  $("#account-button").classList.add("hidden");
-  $("#admin-open").classList.add("hidden");
-  $("#admin-footer-open").classList.add("hidden");
-  $("#open-auth").classList.remove("hidden");
-  state.adminKey = null;
-  state.progressMode = "online";
-  setMatchmaking(false);
-  resetGame();
-  renderFriends();
-});
 window.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     setAuthModal(false);
     setFriendModal(false);
     setAdminModal(false);
+    setFriendsDrawer(false);
+    $("#recovery-modal-backdrop").classList.add("hidden");
+    $("#account-modal-backdrop").classList.add("hidden");
+    $("#challenge-modal-backdrop").classList.add("hidden");
   }
 });
 
 renderHeroBoard();
+showAuthMode("register");
 renderFriends();
 updatePlayerBars();
 resetGame();
 updateTimeControl();
+processEmailLink();
 
 if (state.token) {
   api("/api/me").then(({ account }) => {
