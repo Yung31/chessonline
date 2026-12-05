@@ -19,7 +19,7 @@ services:
         generateValue: true
       - key: CLIENT_ORIGIN
         sync: false
-        # Set to the GitHub Pages origin only (for example, https://owner.github.io), without the repository path.
+        
       - key: ADMIN_USERNAME
         sync: false
       - key: ADMIN_ACCESS_KEY

@@ -9,6 +9,7 @@ const jwt = require("jsonwebtoken");
 const { Server } = require("socket.io");
 const { Chess } = require("chess.js");
 const { MAX_RANK, experienceForRank, rankForExperience, experienceForResult } = require("./ranking");
+const { chooseBotMove } = require("./bot");
 
 const PORT = process.env.PORT === undefined ? 3000 : Number(process.env.PORT);
 if (!Number.isInteger(PORT) || PORT < 0 || PORT > 65_535) {
@@ -395,8 +396,7 @@ app.post("/api/bot/games/:id/move", auth, (req, res) => {
   } else if (game.chess.isDraw()) {
     result = finishBotGame(game, "draw", game.chess.isStalemate() ? "stalemate" : "draw");
   } else {
-    const legalMoves = game.chess.moves({ verbose: true });
-    const botMove = legalMoves[Math.floor(Math.random() * legalMoves.length)];
+    const botMove = chooseBotMove(game.chess);
     game.chess.move({ from: botMove.from, to: botMove.to, promotion: botMove.promotion });
     moves.push(botMoveState(game, botMove));
     if (game.chess.isCheckmate()) {

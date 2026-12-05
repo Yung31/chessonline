@@ -29,6 +29,7 @@ const state = {
   adminUsers: [],
   botAfterAuth: false,
   queueAfterAuth: false,
+  progressNotificationTimer: null,
   timeControl: 600_000
 };
 
@@ -209,7 +210,7 @@ function animatePieceMove(sourceSnapshot, destinationPiece) {
     requestAnimationFrame(() => {
       flight.style.transform = `translate(${destinationRect.left - sourceRect.left}px, ${destinationRect.top - sourceRect.top}px)`;
     });
-    setTimeout(cleanup, 300);
+    setTimeout(cleanup, 450);
   });
 }
 
@@ -371,6 +372,7 @@ function finishBotGame(result) {
   $("#board-hint").textContent = result.outcome === "win" ? "You won against the bot." : result.outcome === "draw" ? "The game is a draw." : "The bot won this game.";
   setGameStatus(`BOT GAME · ${result.outcome.toUpperCase()}`);
   updatePlayerBars();
+  showProgressNotification();
   updateTimeControl();
   const rankUp = state.account.botRank.level > previousRank;
   toast(`${result.outcome === "win" ? "You beat the bot!" : result.outcome === "draw" ? "Draw game." : "Bot game over."} +${result.experienceGained} Bot EXP${rankUp ? ` · Bot Rank ${state.account.botRank.level}` : ""}`);
@@ -410,7 +412,7 @@ async function startBotGame() {
     $("#opponent-clock").textContent = "∞";
     const meta = document.querySelectorAll(".match-meta span");
     meta[1].textContent = "Separate bot rank & EXP";
-    meta[2].textContent = "Casual chess bot";
+    meta[2].textContent = "Tactical chess bot";
     $("#board-hint").textContent = "Your move.";
     updatePlayerBars();
     renderBoard(match.lastMove ? { animateMove: match.lastMove } : {});
@@ -495,18 +497,36 @@ function updateProgressNotification() {
   const notification = $("#progress-notification");
   if (!state.account) {
     notification.classList.add("hidden");
+    notification.classList.remove("visible");
+    clearTimeout(state.progressNotificationTimer);
     return;
   }
   const botProgress = state.progressMode === "bot";
   const experience = botProgress ? state.account.botExperience : state.account.experience;
   const rank = botProgress ? state.account.botRank : state.account.rank;
+  const icon = $("#progress-rank-icon");
+  icon.src = new URL(rank.image, API_URL).href;
+  icon.alt = `${rank.name} emblem`;
   $("#progress-rank-label").textContent = rank.name;
   $("#progress-mode-label").textContent = botProgress ? "BOT RANK" : "ONLINE RANK";
   $("#progress-xp-label").textContent = rank.maxed
     ? `${experience.toLocaleString()} EXP · MAX RANK`
     : `${rank.currentXp.toLocaleString()} / ${rank.xpToNext.toLocaleString()} EXP to next rank`;
   $("#progress-xp-progress").style.width = `${rank.progress}%`;
-  notification.classList.remove("hidden");
+}
+
+function showProgressNotification() {
+  const notification = $("#progress-notification");
+  if (!state.account) return;
+  updateProgressNotification();
+  clearTimeout(state.progressNotificationTimer);
+  notification.classList.remove("hidden", "visible");
+  void notification.offsetWidth;
+  notification.classList.add("visible");
+  state.progressNotificationTimer = setTimeout(() => {
+    notification.classList.remove("visible");
+    notification.classList.add("hidden");
+  }, 5000);
 }
 
 function updateTimeControl() {
@@ -758,6 +778,7 @@ function setUpSocket() {
     meta[1].textContent = "Rank-based matchmaking";
     meta[2].textContent = "Worldwide player pool";
     updateTimeControl();
+    showProgressNotification();
   });
   state.socket.on("presence:update", ({ id, online }) => {
     const friend = state.friends.find((entry) => entry.id === id);

@@ -113,7 +113,7 @@ a { color: inherit; text-decoration: none; }
 .live-board { position: absolute; inset: 0; grid-template-rows: repeat(8, 1fr); border: 5px solid #222; border-radius: 0; box-shadow: none; touch-action: manipulation; }
 .square { position: relative; display: grid; place-items: center; padding: 0; border: 0; cursor: pointer; }
 .square .piece { z-index: 1; font-size: clamp(26px, 4.8vw, 54px); transition: transform .12s ease, opacity .12s ease; }
-.piece-flight { z-index: 21; display: grid; place-items: center; margin: 0; pointer-events: none; transition: transform .24s cubic-bezier(.2,.8,.2,1); }
+.piece-flight { position: fixed; z-index: 21; display: grid; place-items: center; box-sizing: border-box; margin: 0; pointer-events: none; will-change: transform; transition: transform .38s cubic-bezier(.22,.72,.24,1); }
 .piece-in-flight { opacity: 0 !important; }
 .square:hover .piece { transform: scale(1.06); }
 .square.last-move { background-image: linear-gradient(#e9dc4684, #e9dc4684); }
@@ -230,8 +230,9 @@ footer > span b { padding-left: 4px; color: var(--green); }
 .incoming-heading { margin: 18px 0 8px; color: #aaa; font: 8px "IBM Plex Mono", monospace; }
 .toast { position: fixed; z-index: 20; right: 22px; bottom: max(84px, calc(env(safe-area-inset-bottom) + 72px)); max-width: min(390px, calc(100vw - 40px)); padding: 12px 16px; transform: translateY(12px); border: 1px solid #475344; border-radius: 5px; background: #202720; color: #eee; opacity: 0; pointer-events: none; font-size: 12px; transition: .2s ease; }
 .toast.visible { transform: translateY(0); opacity: 1; }
-.progress-notification { position: fixed; z-index: 9; right: 50%; bottom: max(14px, env(safe-area-inset-bottom)); display: flex; width: min(350px, calc(100vw - 28px)); align-items: center; gap: 10px; padding: 10px 14px; transform: translateX(50%); border: 1px solid #394332; border-radius: 9px; background: #11150feF; box-shadow: 0 8px 28px #0009; backdrop-filter: blur(12px); pointer-events: none; animation: progress-in .25s ease both; }
-.progress-notification-icon { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border: 1px solid #47533c; border-radius: 8px; background: #20281b; color: var(--green); font-size: 21px; }
+.progress-notification { position: fixed; z-index: 9; right: 50%; bottom: max(14px, env(safe-area-inset-bottom)); display: flex; width: min(350px, calc(100vw - 28px)); align-items: center; gap: 10px; padding: 10px 14px; transform: translateX(50%); border: 1px solid #394332; border-radius: 9px; background: #11150feF; box-shadow: 0 8px 28px #0009; backdrop-filter: blur(12px); pointer-events: none; }
+.progress-notification.visible { animation: progress-in .25s ease both; }
+.progress-notification-icon { display: block; width: 42px; height: 42px; flex: 0 0 auto; object-fit: contain; }
 .progress-notification-copy { min-width: 0; flex: 1; }
 .progress-notification-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .progress-notification-heading strong { color: var(--text); font-size: 11px; }
