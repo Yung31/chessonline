@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <meta name="description" content="Play online chess with ranked matchmaking. Challenge friends and earn rank EXP.">
+  <title>ChessOnline</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./config.js"></script>
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="ChessOnline home"><span class="brand-mark">♞</span><span class="brand-wordmark">chess<span class="brand-light">online</span><i class="brand-swoosh"></i></span></a>
+      <div class="header-right">
+        <div class="live-pill"><span class="live-dot"></span><span id="online-count">0</span> Players online:</div>
+        <div class="profile-rank hidden" id="profile-rank">
+          <img id="profile-rank-icon" class="profile-rank-icon" src="./ranks/MCC_-_Rank_1.webp" alt="">
+          <div class="profile-rank-copy">
+            <div class="profile-name-row"><strong id="profile-username"></strong><span id="profile-rank-label">Rank 1</span></div>
+            <div class="profile-xp-copy"><span id="profile-xp-label">0 / 100 EXP</span><small id="profile-win-streak"></small></div>
+            <div class="profile-xp-track"><i id="profile-xp-progress"></i></div>
+          </div>
+        </div>
+        <button class="avatar-button hidden" id="account-button" aria-label="Account menu"></button>
+        <button class="button button-outline button-small" id="open-auth">Log in</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="hero-copy">
+          <div class="eyebrow"><span class="eyebrow-rule"></span> ONLINE CHESS</div>
+          <h1>Play chess.<br><span class="headline-accent">Play anyone.</span></h1>
+          <p>Ranked play, matchmaking, challenge friends.</p>
+          <div class="hero-actions">
+            <button class="button button-primary" id="play-button">Start Matchmaking <span class="button-arrow">↗</span></button>
+            <button class="button button-quiet" id="friends-shortcut">Friends</button>
+          </div>
+          <div class="hero-footnote"><span class="footnote-icon">◷</span> RANKED MATCHES · RAPID OR BLITZ</div>
+        </div>
+        <div class="board-scene">
+          <div class="board-glow"></div>
+          <div class="board-caption"><span class="caption-dot"></span> STANDARD STARTING POSITION</div>
+          <div class="chessboard" id="hero-board" aria-label="Chess board illustration"></div>
+          <div class="board-coordinates">RANKED PLAY &nbsp;·&nbsp; FRIENDS &nbsp;·&nbsp; ONLINE</div>
+        </div>
+      </section>
+
+      <section class="play-area" id="play-area">
+        <div class="section-heading">
+          <div><div class="eyebrow"><span class="eyebrow-rule"></span> PLAY ONLINE WITH MATCHMAKING</div><h2>Start a game.</h2></div>
+          <div class="time-controls" role="group" aria-label="Match time control">
+            <span class="control-label">TIME CONTROL</span>
+            <button class="time-option active" data-time-control="600000" aria-pressed="true"><span>10 + 0</span><small>Rapid</small></button>
+            <button class="time-option" data-time-control="180000" aria-pressed="false"><span>3 + 0</span><small>Blitz</small></button>
+          </div>
+        </div>
+        <div class="game-layout">
+          <div class="board-column">
+            <div class="player-bar opponent-bar">
+              <div class="player-avatar opponent-avatar" id="opponent-avatar">♟</div>
+              <img class="player-rank-icon" id="opponent-rank-icon" src="./ranks/MCC_-_Rank_1.webp" alt="Rank 1 emblem">
+              <div class="player-detail"><div class="player-name-row"><strong id="opponent-name">Opponent</strong><span class="rank-label" id="opponent-rank-label">Rank 1</span></div><span class="player-exp" id="opponent-exp">Player rank</span><span id="opponent-label">Waiting for a match</span></div>
+              <div class="player-clock" id="opponent-clock">10:00</div>
+            </div>
+            <div class="live-board-wrap"><div class="live-board" id="live-board" role="grid" aria-label="Chess game board"></div><div class="board-overlay" id="board-overlay"><span class="overlay-knight">♞</span><b>No active game</b><span>Choose a time control and find a match.</span></div></div>
+            <div class="player-bar self-bar">
+              <div class="player-avatar self-avatar" id="your-avatar">♙</div>
+              <img class="player-rank-icon" id="your-rank-icon" src="./ranks/MCC_-_Rank_1.webp" alt="Rank 1 emblem">
+              <div class="player-detail"><div class="player-name-row"><strong id="your-name">Guest</strong><span class="rank-label" id="your-rank-label">Rank 1</span></div><span class="player-exp" id="your-exp">Ranked play</span><span id="your-label">Your account</span></div>
+              <div class="player-clock" id="your-clock">10:00</div>
+            </div>
+            <div class="board-actions"><span id="board-hint">Select your playstyle.</span><button class="text-button" id="flip-board">Flip board</button><button class="text-button" id="resign-button" disabled>Resign</button></div>
+          </div>
+          <aside class="game-sidebar">
+            <div class="match-card">
+              <div class="match-card-top"><span class="section-kicker">MATCHMAKING</span><span class="match-pulse"></span></div>
+              <div class="match-icon">♞</div>
+              <h3 id="match-title">Find a player.</h3>
+              <p id="match-description">Get matched with an online player near your rank.</p>
+              <button class="button button-primary match-button" id="match-button">Start Matchmaking <span class="button-arrow">↗</span></button>
+              <div class="match-meta"><span id="selected-time-summary">10-minute rapid</span><span>Rank-based matchmaking</span><span>Worldwide player pool</span></div>
+            </div>
+            <div class="moves-card">
+              <div class="moves-header"><span class="section-kicker">MOVE HISTORY</span><span id="move-count">0 MOVES</span></div>
+              <div class="moves-list" id="moves-list"><div class="empty-moves"><span>♜</span><p>Moves will appear here.</p></div></div>
+              <div class="game-status" id="game-status"><span class="status-dot"></span> WAITING FOR GAME</div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="community-strip">
+        <div class="community-copy"><div class="eyebrow"><span class="eyebrow-rule"></span> FRIENDS</div><h2>Play with<br><span class="headline-accent">your people.</span></h2><p>Add players by username, see who is online, and keep your friends list in one place.</p><button class="button button-outline" id="community-friends">Manage friends <span class="button-arrow">↗</span></button></div>
+        <div class="friends-card">
+          <div class="friends-head"><div><span class="section-kicker">FRIENDS LIST</span><h3>Friends</h3></div><button id="add-friend-open" class="icon-button" aria-label="Add friend">＋</button></div>
+          <div class="friends-rows" id="friends-list"><div class="friends-empty"><span>♙</span><b>No friends yet.</b><small>Sign in to add players by username.</small></div></div>
+          <button class="friends-foot" id="friends-footer">Manage friends <span>↗</span></button>
+        </div>
+      </section>
+    </main>
+    <footer><a class="brand footer-brand" href="#"><span class="brand-mark">♞</span><span class="brand-wordmark">chess<span class="brand-light">online</span><i class="brand-swoosh"></i></span></a><span>ONLINE CHESS · RAPID · BLITZ</span><span>CHESSONLINE <b>♟</b></span></footer>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="modal-backdrop hidden" id="modal-backdrop">
+    <section class="auth-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <button class="modal-close" id="modal-close" aria-label="Close dialog">×</button>
+      <div class="modal-brand">♞</div><div class="eyebrow"><span class="eyebrow-rule"></span> CHESSONLINE ACCOUNT</div>
+      <h2 id="modal-title">Create an<br><span class="headline-accent">account.</span></h2>
+      <p class="modal-intro">Save your rank, find matches, and manage your friends.</p>
+      <div class="auth-tabs"><button class="auth-tab active" data-mode="register">Create account</button><button class="auth-tab" data-mode="login">Sign in</button></div>
+      <form id="auth-form"><label for="username">Username</label><input id="username" name="username" autocomplete="username" minlength="3" maxlength="18" placeholder="e.g. knightowl" required><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="At least 8 characters" required><button class="button button-primary auth-submit" id="auth-submit" type="submit">Create account <span class="button-arrow">↗</span></button></form>
+      <p class="auth-note">Every account starts at Rank 1.</p>
+    </section>
+  </div>
+  <div class="modal-backdrop hidden" id="friend-modal-backdrop">
+    <section class="auth-modal friend-modal" role="dialog" aria-modal="true" aria-labelledby="friend-modal-title">
+      <button class="modal-close" id="friend-modal-close" aria-label="Close dialog">×</button>
+      <div class="modal-brand">♙</div><div class="eyebrow"><span class="eyebrow-rule"></span> FRIENDS LIST</div>
+      <h2 id="friend-modal-title">Add a<br><span class="headline-accent">friend.</span></h2>
+      <p class="modal-intro">Add a friend by their ChessOnline username.</p>
+      <form id="friend-form"><label for="friend-username">Friend’s username</label><input id="friend-username" name="username" placeholder="e.g. knightowl" required><button class="button button-primary auth-submit">Send friend request <span class="button-arrow">↗</span></button></form>
+      <div id="incoming-requests"></div>
+    </section>
+  </div>
+  <script src="https://cdn.jsdelivr.net/npm/socket.io-client@4.8.1/dist/socket.io.min.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+{
+  "name": "chessonline",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A real-time online chess platform",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "better-sqlite3": "^12.2.0",
+    "chess.js": "^1.4.0",
+    "express": "^5.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.1"
+  },
+  "overrides": {
+    "ws": "8.23.1"
+  }
+}

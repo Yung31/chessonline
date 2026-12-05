@@ -1,0 +1,670 @@
+import { Chess } from "https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm";
+
+const API_URL = window.CHESS_API_URL || window.location.origin;
+const PIECES = {
+  w: { k: "♔", q: "♕", r: "♖", b: "♗", n: "♘", p: "♙" },
+  b: { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" }
+};
+const $ = (selector) => document.querySelector(selector);
+const state = {
+  token: localStorage.getItem("chessonline-token"),
+  account: null,
+  socket: null,
+  chess: null,
+  gameId: null,
+  color: "white",
+  opponent: null,
+  orientation: "white",
+  selected: null,
+  legal: [],
+  lastMove: null,
+  moveHistory: [],
+  pendingMove: false,
+  queuedAt: null,
+  queueTimer: null,
+  authMode: "register",
+  friends: [],
+  queueAfterAuth: false,
+  timeControl: 600_000
+};
+
+const boardElement = $("#live-board");
+const overlay = $("#board-overlay");
+const toastElement = $("#toast");
+let toastTimeout;
+
+function toast(message) {
+  toastElement.textContent = message;
+  toastElement.classList.add("visible");
+  clearTimeout(toastTimeout);
+  toastTimeout = setTimeout(() => toastElement.classList.remove("visible"), 3200);
+}
+
+async function api(path, options = {}) {
+  const headers = { "Content-Type": "application/json", ...options.headers };
+  if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  const response = await fetch(`${API_URL}${path}`, { ...options, headers });
+  if (response.status === 204) return null;
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || "Something went wrong. Please try again.");
+  return payload;
+}
+
+function setAuthModal(open) {
+  $("#modal-backdrop").classList.toggle("hidden", !open);
+  if (open) setTimeout(() => $("#username").focus(), 0);
+}
+
+function setFriendModal(open) {
+  $("#friend-modal-backdrop").classList.toggle("hidden", !open);
+  if (open) setTimeout(() => $("#friend-username").focus(), 0);
+}
+
+function renderHeroBoard() {
+  const board = $("#hero-board");
+  const position = new Chess();
+  board.replaceChildren();
+  position.board().forEach((row, rank) => row.forEach((piece, file) => {
+    const square = document.createElement("div");
+    square.className = `hero-square ${(rank + file) % 2 ? "dark" : "light"}`;
+    if (piece) {
+      const mark = document.createElement("span");
+      mark.className = `piece ${piece.color === "w" ? "white-piece" : "black-piece"}`;
+      mark.textContent = PIECES[piece.color][piece.type];
+      square.append(mark);
+    }
+    board.append(square);
+  }));
+}
+
+function renderBoard() {
+  if (!state.chess) return;
+  const ranks = state.orientation === "white" ? [8, 7, 6, 5, 4, 3, 2, 1] : [1, 2, 3, 4, 5, 6, 7, 8];
+  const files = state.orientation === "white" ? ["a", "b", "c", "d", "e", "f", "g", "h"] : ["h", "g", "f", "e", "d", "c", "b", "a"];
+  const board = state.chess.board();
+  boardElement.replaceChildren();
+  ranks.forEach((rank, rowIndex) => files.forEach((file, columnIndex) => {
+    const squareName = `${file}${rank}`;
+    const piece = board[8 - rank][file.charCodeAt(0) - 97];
+    const square = document.createElement("button");
+    square.type = "button";
+    square.className = `square ${(rank + file.charCodeAt(0) - 97) % 2 ? "dark" : "light"}`;
+    square.dataset.square = squareName;
+    square.setAttribute("role", "gridcell");
+    square.setAttribute("aria-label", `${squareName}${piece ? ` ${piece.color === "w" ? "white" : "black"} ${piece.type}` : ""}`);
+    if (state.lastMove && [state.lastMove.from, state.lastMove.to].includes(squareName)) square.classList.add("last-move");
+    if (state.selected === squareName) square.classList.add("selected");
+    const targetMove = state.legal.find((move) => move.to === squareName);
+    if (targetMove) square.classList.add(piece ? "capture-target" : "move-target");
+    if (piece) {
+      const glyph = document.createElement("span");
+      glyph.className = `piece ${piece.color === "w" ? "white-piece" : "black-piece"}`;
+      glyph.textContent = PIECES[piece.color][piece.type];
+      glyph.draggable = piece.color === (state.color === "white" ? "w" : "b") && !!state.gameId && !state.pendingMove;
+      glyph.addEventListener("dragstart", (event) => {
+        event.dataTransfer.setData("text/plain", squareName);
+        state.selected = squareName;
+        state.legal = state.chess.moves({ square: squareName, verbose: true });
+        renderBoard();
+      });
+      square.append(glyph);
+    }
+    if (rowIndex === 7) {
+      const coordinate = document.createElement("span");
+      coordinate.className = `coordinate file-coordinate ${(rank + file.charCodeAt(0) - 97) % 2 ? "on-dark" : ""}`;
+      coordinate.textContent = file;
+      square.append(coordinate);
+    }
+    if (columnIndex === 0) {
+      const coordinate = document.createElement("span");
+      coordinate.className = `coordinate rank-coordinate ${(rank + file.charCodeAt(0) - 97) % 2 ? "on-dark" : ""}`;
+      coordinate.textContent = rank;
+      square.append(coordinate);
+    }
+    square.addEventListener("click", () => selectSquare(squareName));
+    square.addEventListener("dragover", (event) => event.preventDefault());
+    square.addEventListener("drop", (event) => {
+      event.preventDefault();
+      const from = event.dataTransfer.getData("text/plain");
+      if (from) requestMove(from, squareName);
+    });
+    boardElement.append(square);
+  }));
+}
+
+function selectSquare(square) {
+  if (!state.gameId || !state.chess || state.pendingMove) return;
+  const piece = state.chess.get(square);
+  const turn = state.color === "white" ? "w" : "b";
+  if (state.selected && state.legal.some((move) => move.to === square)) {
+    requestMove(state.selected, square);
+    return;
+  }
+  if (piece?.color === turn && state.chess.turn() === turn) {
+    state.selected = square;
+    state.legal = state.chess.moves({ square, verbose: true });
+  } else {
+    state.selected = null;
+    state.legal = [];
+  }
+  renderBoard();
+}
+
+function requestMove(from, to) {
+  if (!state.socket || !state.gameId || state.pendingMove) return;
+  const movingPiece = state.chess.get(from);
+  let promotion;
+  if (movingPiece?.type === "p" && (to.endsWith("8") || to.endsWith("1"))) {
+    const choice = window.prompt("Promote to queen, rook, bishop, or knight? (q/r/b/n)", "q");
+    if (choice === null) return;
+    promotion = choice.trim().toLowerCase();
+    if (!["q", "r", "b", "n"].includes(promotion)) {
+      toast("Choose q, r, b, or n for promotion.");
+      return;
+    }
+  }
+  state.pendingMove = true;
+  state.selected = null;
+  state.legal = [];
+  state.socket.emit("game:move", { gameId: state.gameId, from, to, promotion });
+  setTimeout(() => { state.pendingMove = false; }, 1200);
+  renderBoard();
+}
+
+function setClock(element, milliseconds) {
+  const safe = Math.max(0, Math.ceil(milliseconds / 1000));
+  element.textContent = `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, "0")}`;
+  element.classList.toggle("clock-low", safe <= 30);
+}
+
+function updateClocks(clocks) {
+  if (!clocks) return;
+  const yourColor = state.color === "white" ? "w" : "b";
+  setClock($("#your-clock"), clocks[yourColor]);
+  setClock($("#opponent-clock"), clocks[yourColor === "w" ? "b" : "w"]);
+}
+
+function updatePlayerBars() {
+  $("#your-name").textContent = state.account?.username || "Guest";
+  $("#your-exp").textContent = state.account ? `${state.account.experience.toLocaleString()} EXP` : "Ranked play";
+  $("#your-avatar").textContent = state.account?.username.slice(0, 1).toUpperCase() || "G";
+  $("#your-label").textContent = state.gameId ? `${state.color === "white" ? "White" : "Black"} · You` : "Your account";
+  $("#opponent-name").textContent = state.opponent?.username || "Opponent";
+  $("#opponent-exp").textContent = state.opponent ? `${state.opponent.experience.toLocaleString()} EXP` : "Player rank";
+  $("#opponent-avatar").textContent = state.opponent?.username.slice(0, 1).toUpperCase() || "—";
+  $("#opponent-label").textContent = state.opponent ? `${state.color === "white" ? "Black" : "White"} · Opponent` : "Waiting for a match";
+  updateRankBadge("your", state.account);
+  updateRankBadge("opponent", state.opponent);
+  updateProfileRank();
+}
+
+function updateRankBadge(prefix, account) {
+  const image = $(`#${prefix}-rank-icon`);
+  const label = $(`#${prefix}-rank-label`);
+  const rank = account?.rank;
+  image.classList.toggle("hidden", !rank);
+  label.classList.toggle("hidden", !rank);
+  if (!rank) return;
+  image.src = new URL(rank.image, API_URL).href;
+  image.alt = `${rank.name} emblem`;
+  label.textContent = rank.name;
+}
+
+function updateProfileRank() {
+  const profile = $("#profile-rank");
+  if (!state.account) {
+    profile.classList.add("hidden");
+    return;
+  }
+  const rank = state.account.rank;
+  profile.classList.remove("hidden");
+  $("#profile-rank-icon").src = new URL(rank.image, API_URL).href;
+  $("#profile-rank-icon").alt = `${rank.name} emblem`;
+  $("#profile-username").textContent = state.account.username;
+  $("#profile-rank-label").textContent = rank.name;
+  $("#profile-xp-label").textContent = rank.maxed
+    ? `${state.account.experience.toLocaleString()} EXP · MAX`
+    : `${rank.currentXp.toLocaleString()} / ${rank.xpToNext.toLocaleString()} EXP`;
+  $("#profile-win-streak").textContent = state.account.winStreak >= 3 ? `W${state.account.winStreak}` : "";
+  $("#profile-xp-progress").style.width = `${rank.progress}%`;
+  const title = `${state.account.username} · ${rank.name} · ${state.account.experience.toLocaleString()} EXP`;
+  $("#account-button").title = title;
+  $("#account-button").setAttribute("aria-label", title);
+}
+
+function updateTimeControl() {
+  document.querySelectorAll(".time-option").forEach((option) => {
+    const active = Number(option.dataset.timeControl) === state.timeControl;
+    option.classList.toggle("active", active);
+    option.setAttribute("aria-pressed", String(active));
+    option.disabled = !!state.queuedAt || !!state.gameId;
+  });
+  const minutes = state.timeControl / 60_000;
+  $("#selected-time-summary").textContent = minutes === 3 ? "3-minute blitz" : "10-minute rapid";
+  if (!state.gameId) {
+    const clock = `${minutes}:00`;
+    $("#your-clock").textContent = clock;
+    $("#opponent-clock").textContent = clock;
+  }
+}
+
+function setGameStatus(message, active = false) {
+  $("#game-status").innerHTML = `<span class="status-dot ${active ? "active" : ""}"></span>${message}`;
+}
+
+function renderMoves() {
+  const history = state.moveHistory;
+  $("#move-count").textContent = `${Math.ceil(history.length / 2)} ${history.length === 2 ? "MOVE" : "MOVES"}`;
+  const list = $("#moves-list");
+  list.replaceChildren();
+  if (!history.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-moves";
+    empty.innerHTML = "<span>♜</span><p>Moves will appear here.</p>";
+    list.append(empty);
+    return;
+  }
+  for (let index = 0; index < history.length; index += 2) {
+    const row = document.createElement("div");
+    row.className = "move-row";
+    const number = document.createElement("span");
+    number.className = "move-number";
+    number.textContent = `${Math.floor(index / 2) + 1}.`;
+    const white = document.createElement("span");
+    white.textContent = history[index];
+    const black = document.createElement("span");
+    black.textContent = history[index + 1] || "…";
+    row.append(number, white, black);
+    list.append(row);
+  }
+  list.scrollTop = list.scrollHeight;
+}
+
+function setMatchmaking(queued) {
+  const button = $("#match-button");
+  button.disabled = false;
+  button.innerHTML = queued ? '<span>×</span> Cancel search' : 'Find a match <span class="button-arrow">↗</span>';
+  $("#match-title").textContent = queued ? "Searching for a player." : "Find a player.";
+  $("#match-description").textContent = queued ? "Looking for a player in your rank…" : "Get matched with an online player near your rank.";
+  if (queued) {
+    state.queuedAt = Date.now();
+    state.queueTimer = setInterval(() => {
+      const seconds = Math.floor((Date.now() - state.queuedAt) / 1000);
+      $("#match-description").textContent = `Searching for a player · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    }, 1000);
+  } else {
+    clearInterval(state.queueTimer);
+    state.queueTimer = null;
+    state.queuedAt = null;
+  }
+  updateTimeControl();
+}
+
+function resetGame() {
+  state.gameId = null;
+  state.chess = new Chess();
+  state.opponent = null;
+  state.pendingMove = false;
+  state.lastMove = null;
+  state.moveHistory = [];
+  state.selected = null;
+  state.legal = [];
+  overlay.classList.remove("hidden");
+  $("#resign-button").disabled = true;
+  $("#board-hint").textContent = "Select a square to move.";
+  $("#your-clock").textContent = "10:00";
+  $("#opponent-clock").textContent = "10:00";
+  $("#moves-list").innerHTML = '<div class="empty-moves"><span>♜</span><p>Moves will appear here.</p></div>';
+  $("#move-count").textContent = "0 MOVES";
+  updatePlayerBars();
+  updateTimeControl();
+  renderBoard();
+  setGameStatus("WAITING FOR GAME");
+}
+
+function setUpSocket() {
+  if (state.socket) state.socket.disconnect();
+  state.socket = window.io(API_URL, { auth: { token: state.token }, transports: ["websocket", "polling"] });
+  state.socket.on("connect_error", (error) => {
+    setMatchmaking(false);
+    toast(error.message || "Could not connect to the game server.");
+  });
+  state.socket.on("presence:count", ({ count }) => {
+    $("#online-count").textContent = Number(count).toLocaleString();
+  });
+  state.socket.on("match:queued", () => { if (!state.queuedAt) setMatchmaking(true); });
+  state.socket.on("match:error", ({ error }) => { setMatchmaking(false); toast(error); });
+  state.socket.on("match:left", () => setMatchmaking(false));
+  state.socket.on("match:found", (match) => {
+    clearInterval(state.queueTimer);
+    state.queueTimer = null;
+    state.queuedAt = null;
+    state.gameId = match.gameId;
+    state.color = match.color;
+    state.orientation = match.color;
+    state.opponent = match.opponent;
+    state.chess = new Chess(match.fen);
+    state.pendingMove = false;
+    state.lastMove = null;
+    state.moveHistory = [];
+    overlay.classList.add("hidden");
+    $("#match-title").textContent = "Game started";
+    $("#match-description").textContent = `Playing ${match.opponent.username}.`;
+    $("#match-button").disabled = true;
+    $("#match-button").textContent = "Game in progress";
+    state.timeControl = match.timeControl;
+    updateTimeControl();
+    $("#resign-button").disabled = false;
+    $("#board-hint").textContent = match.color === "white" ? "You’re playing White. Make the first move." : "You’re playing Black. White to move.";
+    boardElement.classList.toggle("board-flipped", match.color === "black");
+    updatePlayerBars();
+    updateClocks(match.clocks);
+    renderBoard();
+    renderMoves();
+    setGameStatus("GAME IN PROGRESS", true);
+    toast(`Matched with ${match.opponent.username}.`);
+    $("#play-area").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  state.socket.on("game:resume", (gameState) => {
+    state.gameId = gameState.gameId;
+    state.color = gameState.color;
+    state.timeControl = gameState.timeControl;
+    state.orientation = gameState.color;
+    state.opponent = gameState.opponent;
+    state.chess = new Chess(gameState.fen);
+    state.lastMove = gameState.lastMove;
+    state.moveHistory = gameState.history;
+    state.pendingMove = false;
+    overlay.classList.add("hidden");
+    boardElement.classList.toggle("board-flipped", gameState.color === "black");
+    $("#match-title").textContent = "Game resumed";
+    $("#match-description").textContent = `Reconnected with ${gameState.opponent.username}.`;
+    $("#match-button").disabled = true;
+    $("#match-button").textContent = "Game in progress";
+    updateTimeControl();
+    $("#resign-button").disabled = false;
+    $("#board-hint").textContent = gameState.turn === (gameState.color === "white" ? "w" : "b") ? "Your move." : "Opponent’s turn.";
+    updatePlayerBars();
+    updateClocks(gameState.clocks);
+    renderBoard();
+    renderMoves();
+    setGameStatus("GAME IN PROGRESS", true);
+    $("#play-area").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  state.socket.on("game:state", (gameState) => {
+    if (gameState.gameId !== state.gameId) return;
+    state.chess.load(gameState.fen);
+    state.lastMove = gameState.lastMove;
+    state.moveHistory = gameState.history;
+    state.pendingMove = false;
+    state.selected = null;
+    state.legal = [];
+    renderBoard();
+    renderMoves();
+    updateClocks(gameState.clocks);
+    const myTurn = gameState.turn === (state.color === "white" ? "w" : "b");
+    $("#board-hint").textContent = gameState.check ? (myTurn ? "You’re in check. Find a safe move." : "Check — your opponent must respond.") : myTurn ? "Your move." : "Opponent’s turn.";
+  });
+  state.socket.on("game:clock", ({ clocks }) => updateClocks(clocks));
+  state.socket.on("game:error", ({ error }) => {
+    state.pendingMove = false;
+    toast(error);
+    renderBoard();
+  });
+  state.socket.on("game:opponent-disconnected", ({ graceSeconds }) => {
+    $("#board-hint").textContent = `Opponent disconnected — they have ${graceSeconds}s to return.`;
+    toast("Your opponent disconnected. Waiting for them to reconnect.");
+  });
+  state.socket.on("game:opponent-reconnected", () => {
+    $("#board-hint").textContent = "Your opponent is back. Play on.";
+    toast("Your opponent reconnected.");
+  });
+  state.socket.on("game:over", (result) => {
+    if (result.gameId !== state.gameId) return;
+    state.pendingMove = false;
+    updateClocks(result.clocks);
+    const updatedAccount = state.color === "white" ? result.white : result.black;
+    const previousRank = state.account?.rank?.level;
+    if (state.account) {
+      state.account = { ...state.account, ...updatedAccount };
+      updatePlayerBars();
+    }
+    const won = (result.result === "1-0" && state.color === "white") || (result.result === "0-1" && state.color === "black");
+    const drawn = result.result === "1/2-1/2";
+    const headline = won ? "You won!" : drawn ? "Draw game." : "Game over.";
+    $("#match-title").textContent = headline;
+    $("#match-description").textContent = `${result.reason} · +${updatedAccount.experienceGained} EXP`;
+    $("#match-button").disabled = false;
+    $("#match-button").innerHTML = '<span class="play-icon">↻</span> Find another match <span class="button-arrow">↗</span>';
+    $("#resign-button").disabled = true;
+    $("#board-hint").textContent = headline;
+    setGameStatus(`${result.result} · ${result.reason.toUpperCase()}`);
+    const rankUp = previousRank !== undefined && updatedAccount.rank.level > previousRank;
+    toast(`${headline} +${updatedAccount.experienceGained} EXP${rankUp ? ` · Rank ${updatedAccount.rank.level}` : ""}`);
+    state.gameId = null;
+    updateTimeControl();
+  });
+  state.socket.on("presence:update", ({ id, online }) => {
+    const friend = state.friends.find((entry) => entry.id === id);
+    if (friend) {
+      friend.online = online;
+      renderFriends();
+    }
+  });
+}
+
+async function loadFriends() {
+  if (!state.token) return;
+  try {
+    const data = await api("/api/friends");
+    state.friends = data.friends;
+    renderFriends();
+    const incoming = $("#incoming-requests");
+    incoming.replaceChildren();
+    if (data.incoming.length) {
+      const heading = document.createElement("p");
+      heading.className = "incoming-heading";
+      heading.textContent = "FRIEND REQUESTS";
+      incoming.append(heading);
+      data.incoming.forEach((friend) => {
+        const row = document.createElement("div");
+        row.className = "incoming-row";
+        const name = document.createElement("span");
+        name.textContent = `${friend.username} · ${friend.rank.name}`;
+        const accept = document.createElement("button");
+        accept.className = "text-button accept-button";
+        accept.textContent = "Accept";
+        accept.addEventListener("click", async () => {
+          try {
+            await api(`/api/friends/${encodeURIComponent(friend.id)}/accept`, { method: "POST" });
+            toast(`You and ${friend.username} are now friends.`);
+            await loadFriends();
+          } catch (error) { toast(error.message); }
+        });
+        row.append(name, accept);
+        incoming.append(row);
+      });
+    }
+    if (data.outgoing.length) {
+      const outgoing = document.createElement("p");
+      outgoing.className = "outgoing-note";
+      outgoing.textContent = `REQUEST SENT TO ${data.outgoing.map((friend) => friend.username).join(", ").toUpperCase()}`;
+      $("#friends-list").append(outgoing);
+    }
+  } catch (error) { toast(error.message); }
+}
+
+function renderFriends() {
+  const list = $("#friends-list");
+  list.replaceChildren();
+  if (!state.friends.length) {
+    const empty = document.createElement("div");
+    empty.className = "friends-empty";
+    empty.innerHTML = "<span>♙</span><b>No friends yet.</b><small>Sign in to add players by username.</small>";
+    list.append(empty);
+    return;
+  }
+  state.friends.slice(0, 5).forEach((friend, index) => {
+    const row = document.createElement("div");
+    row.className = "friend-row";
+    const avatar = document.createElement("div");
+    avatar.className = `friend-avatar avatar-${index % 4}`;
+    avatar.textContent = friend.username.slice(0, 1).toUpperCase();
+    const identity = document.createElement("div");
+    identity.className = "friend-identity";
+    const nameRow = document.createElement("div");
+    nameRow.className = "friend-name-row";
+    const name = document.createElement("b");
+    name.textContent = friend.username;
+    const rankIcon = document.createElement("img");
+    rankIcon.className = "friend-rank-icon";
+    rankIcon.src = new URL(friend.rank.image, API_URL).href;
+    rankIcon.alt = `${friend.rank.name} emblem`;
+    const rankName = document.createElement("span");
+    rankName.className = "friend-rank-label";
+    rankName.textContent = friend.rank.name;
+    const experience = document.createElement("span");
+    experience.className = "friend-experience";
+    experience.textContent = `${friend.experience.toLocaleString()} EXP`;
+    nameRow.append(name, rankIcon, rankName);
+    identity.append(nameRow, experience);
+    const presence = document.createElement("span");
+    presence.className = `friend-presence ${friend.online ? "online" : ""}`;
+    presence.innerHTML = `<i></i>${friend.online ? "Online" : "Offline"}`;
+    row.append(avatar, identity, presence);
+    list.append(row);
+  });
+}
+
+async function authenticate(event) {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  const button = $("#auth-submit");
+  button.disabled = true;
+  try {
+    const payload = await api(`/api/auth/${state.authMode}`, {
+      method: "POST",
+      body: JSON.stringify({ username: form.get("username"), password: form.get("password") })
+    });
+    state.token = payload.token;
+    state.account = payload.account;
+    localStorage.setItem("chessonline-token", state.token);
+    setAuthModal(false);
+    $("#open-auth").classList.add("hidden");
+    $("#account-button").textContent = state.account.username.slice(0, 1).toUpperCase();
+    $("#account-button").classList.remove("hidden");
+    updatePlayerBars();
+    setUpSocket();
+    await loadFriends();
+    toast(`Welcome${state.authMode === "register" ? " to ChessOnline" : " back"}, ${state.account.username}.`);
+    if (state.queueAfterAuth) {
+      state.queueAfterAuth = false;
+      startQueue();
+    }
+  } catch (error) {
+    toast(error.message);
+  } finally { button.disabled = false; }
+}
+
+function startQueue() {
+  if (!state.account) {
+    state.queueAfterAuth = true;
+    return setAuthModal(true);
+  }
+  if (state.gameId) return toast("Finish your current game before matchmaking again.");
+  if (state.socket?.connected) {
+    state.socket.emit("match:join", { timeControl: state.timeControl });
+    setMatchmaking(true);
+  } else if (state.socket) {
+    toast("Connecting to matchmaking…");
+    setMatchmaking(true);
+    state.socket.once("connect", () => {
+      if (state.queuedAt) state.socket.emit("match:join", { timeControl: state.timeControl });
+    });
+  } else setUpSocket();
+}
+
+function showAuthMode(mode) {
+  state.authMode = mode;
+  document.querySelectorAll(".auth-tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.mode === mode));
+  $("#auth-submit").innerHTML = `${mode === "register" ? "Create account" : "Sign in"} <span class="button-arrow">↗</span>`;
+  $("#password").setAttribute("autocomplete", mode === "register" ? "new-password" : "current-password");
+  $("#modal-title").innerHTML = mode === "register" ? 'Create an<br><span class="headline-accent">account.</span>' : 'Welcome<br><span class="headline-accent">back.</span>';
+  $(".modal-intro").textContent = mode === "register" ? "Save your rank, find matches, and manage your friends." : "Sign in to access your rank, matches, and friends.";
+}
+
+$("#auth-form").addEventListener("submit", authenticate);
+document.querySelectorAll(".auth-tab").forEach((tab) => tab.addEventListener("click", () => showAuthMode(tab.dataset.mode)));
+$("#open-auth").addEventListener("click", () => setAuthModal(true));
+$("#modal-close").addEventListener("click", () => setAuthModal(false));
+$("#modal-backdrop").addEventListener("click", (event) => { if (event.target === $("#modal-backdrop")) setAuthModal(false); });
+$("#play-button").addEventListener("click", () => { $("#play-area").scrollIntoView({ behavior: "smooth" }); startQueue(); });
+$("#match-button").addEventListener("click", () => {
+  if (state.queuedAt) { state.socket?.emit("match:leave"); setMatchmaking(false); }
+  else startQueue();
+});
+document.querySelectorAll(".time-option").forEach((option) => option.addEventListener("click", () => {
+  state.timeControl = Number(option.dataset.timeControl);
+  updateTimeControl();
+}));
+$("#friends-shortcut").addEventListener("click", () => { $("#community-friends").scrollIntoView({ behavior: "smooth" }); if (!state.account) setAuthModal(true); });
+$("#community-friends").addEventListener("click", () => state.account ? setFriendModal(true) : setAuthModal(true));
+$("#friends-footer").addEventListener("click", () => state.account ? setFriendModal(true) : setAuthModal(true));
+$("#add-friend-open").addEventListener("click", () => state.account ? setFriendModal(true) : setAuthModal(true));
+$("#friend-modal-close").addEventListener("click", () => setFriendModal(false));
+$("#friend-modal-backdrop").addEventListener("click", (event) => { if (event.target === $("#friend-modal-backdrop")) setFriendModal(false); });
+$("#friend-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  try {
+    const result = await api("/api/friends", { method: "POST", body: JSON.stringify({ username: form.get("username") }) });
+    toast(result.message);
+    event.currentTarget.reset();
+    await loadFriends();
+  } catch (error) { toast(error.message); }
+});
+$("#flip-board").addEventListener("click", () => {
+  state.orientation = state.orientation === "white" ? "black" : "white";
+  boardElement.classList.toggle("board-flipped", state.orientation === "black");
+  renderBoard();
+});
+$("#resign-button").addEventListener("click", () => {
+  if (state.gameId && confirm("Resign this game? Your opponent will win.")) state.socket?.emit("game:resign", { gameId: state.gameId });
+});
+$("#account-button").addEventListener("click", () => {
+  if (!confirm("Sign out of ChessOnline?")) return;
+  state.socket?.disconnect();
+  state.socket = null;
+  state.token = null;
+  state.account = null;
+  state.friends = [];
+  state.gameId = null;
+  localStorage.removeItem("chessonline-token");
+  $("#account-button").classList.add("hidden");
+  $("#open-auth").classList.remove("hidden");
+  setMatchmaking(false);
+  resetGame();
+  renderFriends();
+});
+window.addEventListener("keydown", (event) => { if (event.key === "Escape") { setAuthModal(false); setFriendModal(false); } });
+
+renderHeroBoard();
+renderFriends();
+updatePlayerBars();
+resetGame();
+updateTimeControl();
+
+if (state.token) {
+  api("/api/me").then(({ account }) => {
+    state.account = account;
+    $("#open-auth").classList.add("hidden");
+    $("#account-button").textContent = account.username.slice(0, 1).toUpperCase();
+    $("#account-button").classList.remove("hidden");
+    updatePlayerBars();
+    setUpSocket();
+    loadFriends();
+  }).catch(() => {
+    localStorage.removeItem("chessonline-token");
+    state.token = null;
+  });
+}

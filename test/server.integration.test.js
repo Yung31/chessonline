@@ -1,0 +1,236 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+const { io } = require("socket.io-client");
+const Database = require("better-sqlite3");
+
+function once(socket, event) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${event}`)), 5000);
+    socket.once(event, (payload) => {
+      clearTimeout(timer);
+      resolve(payload);
+    });
+  });
+}
+
+function expectNoEvent(socket, event, timeout) {
+  return new Promise((resolve) => {
+    const handler = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      socket.off(event, handler);
+      resolve(true);
+    }, timeout);
+    socket.once(event, handler);
+  });
+}
+
+async function request(base, route, token, body) {
+  const response = await fetch(`${base}${route}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(body === undefined ? {} : { "Content-Type": "application/json" })
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) })
+  });
+  return { status: response.status, data: response.status === 204 ? null : await response.json() };
+}
+
+function waitForServer(child) {
+  return new Promise((resolve, reject) => {
+    let output = "";
+    const timeout = setTimeout(() => reject(new Error(`Server did not start: ${output}`)), 10000);
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => { output += chunk; });
+    child.stdout.on("data", (chunk) => {
+      output += chunk;
+      const match = output.match(/running at (http:\/\/localhost:\d+)/);
+      if (match) {
+        clearTimeout(timeout);
+        resolve(match[1]);
+      }
+    });
+    child.once("error", (error) => {
+      clearTimeout(timeout);
+      reject(error);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`Server exited with ${code}: ${output}`));
+    });
+  });
+}
+
+test("accounts, friend requests, and authoritative online game flow work together", { timeout: 30000 }, async () => {
+  const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "chessonline-test-"));
+  const databasePath = path.join(temporaryDirectory, "accounts.sqlite");
+  const oldDatabase = new Database(databasePath);
+  oldDatabase.exec(`
+    CREATE TABLE accounts (
+      id TEXT PRIMARY KEY,
+      username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      password_hash TEXT NOT NULL,
+      rating INTEGER NOT NULL DEFAULT 1200,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE friendships (
+      user_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      friend_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      status TEXT NOT NULL CHECK (status IN ('pending', 'accepted')),
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (user_id, friend_id),
+      CHECK (user_id != friend_id)
+    );
+    CREATE TABLE games (
+      id TEXT PRIMARY KEY,
+      white_id TEXT NOT NULL REFERENCES accounts(id),
+      black_id TEXT NOT NULL REFERENCES accounts(id),
+      result TEXT NOT NULL,
+      pgn TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+  oldDatabase.close();
+  const child = spawn(process.execPath, [path.join(__dirname, "..", "server.js")], {
+    cwd: path.join(__dirname, ".."),
+    env: {
+      ...process.env,
+      JWT_SECRET: crypto.randomBytes(48).toString("hex"),
+      DATABASE_PATH: databasePath,
+      CLIENT_ORIGIN: "https://chessonline.example.github.io",
+      PORT: "0"
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  const clients = [];
+
+  try {
+    const base = await waitForServer(child);
+    const allowedOrigin = "https://chessonline.example.github.io";
+    const healthResponse = await fetch(`${base}/api/health`, { headers: { Origin: allowedOrigin } });
+    assert.equal(healthResponse.status, 200);
+    assert.equal(healthResponse.headers.get("access-control-allow-origin"), allowedOrigin);
+    const preflightResponse = await fetch(`${base}/api/auth/register`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: allowedOrigin,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "authorization,content-type"
+      }
+    });
+    assert.equal(preflightResponse.status, 204);
+    assert.equal(preflightResponse.headers.get("access-control-allow-origin"), allowedOrigin);
+    const homeResponse = await fetch(base);
+    assert.equal(homeResponse.status, 200);
+    assert.match(await homeResponse.text(), /<script type="module" src="\.\/app\.js"><\/script>/);
+    assert.equal((await fetch(`${base}/app.js`)).status, 200);
+    assert.equal((await fetch(`${base}/config.js`)).status, 200);
+    assert.equal((await fetch(`${base}/styles.css`)).status, 200);
+    assert.equal((await fetch(`${base}/server.js`)).status, 404);
+    assert.equal((await fetch(`${base}/package.json`)).status, 404);
+    assert.equal((await fetch(`${base}/data/chessonline.sqlite`)).status, 404);
+    const blockedOriginResponse = await fetch(`${base}/api/health`, {
+      headers: { Origin: "https://other.example" }
+    });
+    assert.equal(blockedOriginResponse.status, 403);
+    const migratedDatabase = new Database(databasePath, { readonly: true });
+    assert.equal(migratedDatabase.pragma("table_info(accounts)").some((column) => column.name === "rating"), false);
+    migratedDatabase.close();
+    const suffix = crypto.randomBytes(4).toString("hex");
+    const alice = await request(base, "/api/auth/register", null, { username: `alice_${suffix}`, password: "valid-password-1" });
+    const bob = await request(base, "/api/auth/register", null, { username: `bob_${suffix}`, password: "valid-password-2" });
+    assert.equal(alice.status, 201);
+    assert.equal(bob.status, 201);
+    assert.equal(Object.hasOwn(alice.data.account, "rating"), false);
+    assert.equal(alice.data.account.experience, 0);
+    assert.equal(alice.data.account.rank.level, 1);
+    assert.equal((await fetch(`${base}/ranks/MCC_-_Rank_1.webp`)).status, 200);
+    assert.equal((await request(base, "/api/auth/register", null, { username: `alice_${suffix}`, password: "another-password" })).status, 409);
+
+    assert.equal((await request(base, "/api/friends", alice.data.token, { username: bob.data.account.username })).status, 201);
+    assert.equal((await request(base, "/api/friends", bob.data.token)).data.incoming[0].username, alice.data.account.username);
+    assert.equal((await request(base, `/api/friends/${alice.data.account.id}/accept`, bob.data.token, {})).status, 200);
+    const aliceFriends = await request(base, "/api/friends", alice.data.token);
+    assert.equal(aliceFriends.data.friends[0].username, bob.data.account.username);
+    assert.equal(aliceFriends.data.friends[0].rank.level, 1);
+
+    const aliceSocket = io(base, { auth: { token: alice.data.token }, transports: ["websocket"] });
+    const bobSocket = io(base, { auth: { token: bob.data.token }, transports: ["websocket"] });
+    clients.push(aliceSocket, bobSocket);
+    await Promise.all([once(aliceSocket, "connect"), once(bobSocket, "connect")]);
+    aliceSocket.emit("match:join", { timeControl: 180_000 });
+    await once(aliceSocket, "match:queued");
+    const bobQueued = once(bobSocket, "match:queued");
+    const aliceUnexpectedMatch = expectNoEvent(aliceSocket, "match:found", 100);
+    const bobUnexpectedMatch = expectNoEvent(bobSocket, "match:found", 100);
+    bobSocket.emit("match:join", { timeControl: 600_000 });
+    await bobQueued;
+    assert.equal(await aliceUnexpectedMatch, true);
+    assert.equal(await bobUnexpectedMatch, true);
+    const bobLeft = once(bobSocket, "match:left");
+    bobSocket.emit("match:leave");
+    await bobLeft;
+
+    const aliceMatch = once(aliceSocket, "match:found");
+    const bobMatch = once(bobSocket, "match:found");
+    bobSocket.emit("match:join", { timeControl: 180_000 });
+    const [aliceGame, bobGame] = await Promise.all([aliceMatch, bobMatch]);
+    assert.equal(aliceGame.gameId, bobGame.gameId);
+    assert.notEqual(aliceGame.color, bobGame.color);
+    assert.equal(aliceGame.fen, bobGame.fen);
+    assert.equal(aliceGame.timeControl, 180_000);
+    assert.deepEqual(aliceGame.clocks, { w: 180_000, b: 180_000 });
+
+    const whiteSocket = aliceGame.color === "white" ? aliceSocket : bobSocket;
+    const blackSocket = aliceGame.color === "black" ? aliceSocket : bobSocket;
+    const illegalMove = once(whiteSocket, "game:error");
+    whiteSocket.emit("game:move", { gameId: aliceGame.gameId, from: "e2", to: "e5" });
+    assert.equal((await illegalMove).error, "Illegal move.");
+
+    const firstMove = Promise.all([once(whiteSocket, "game:state"), once(blackSocket, "game:state")]);
+    whiteSocket.emit("game:move", { gameId: aliceGame.gameId, from: "e2", to: "e4" });
+    const firstStates = await firstMove;
+    assert.equal(firstStates[0].history.join(" "), "e4");
+    assert.equal(firstStates[0].fen, firstStates[1].fen);
+
+    const secondMove = Promise.all([once(whiteSocket, "game:state"), once(blackSocket, "game:state")]);
+    blackSocket.emit("game:move", { gameId: aliceGame.gameId, from: "e7", to: "e5" });
+    const secondStates = await secondMove;
+    assert.equal(secondStates[0].history.join(" "), "e4 e5");
+
+    const gameOver = Promise.all([once(whiteSocket, "game:over"), once(blackSocket, "game:over")]);
+    whiteSocket.emit("game:resign", { gameId: aliceGame.gameId });
+    const results = await gameOver;
+    assert.equal(results[0].result, "0-1");
+    assert.equal(results[0].reason, "resignation");
+    assert.equal(results[0].pgn.includes("1. e4 e5"), true);
+    assert.equal(Object.hasOwn(results[0].white, "rating"), false);
+    assert.equal(Object.hasOwn(results[0].black, "rating"), false);
+    assert.equal(results[0].white.experience, 15);
+    assert.equal(results[0].black.experience, 30);
+    assert.equal(results[0].white.rank.level, 1);
+    assert.equal(results[0].black.experienceGained, 30);
+    const [aliceProfile, bobProfile] = await Promise.all([
+      request(base, "/api/me", alice.data.token),
+      request(base, "/api/me", bob.data.token)
+    ]);
+    assert.equal(aliceProfile.data.account.experience, aliceGame.color === "white" ? 15 : 30);
+    assert.equal(bobProfile.data.account.experience, bobGame.color === "white" ? 15 : 30);
+  } finally {
+    clients.forEach((client) => client.disconnect());
+    if (child.exitCode === null) {
+      child.kill();
+      await new Promise((resolve) => child.once("exit", resolve));
+    }
+    fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
