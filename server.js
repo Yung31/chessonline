@@ -59,6 +59,9 @@ const mailTransport = SMTP_HOST && SMTP_FROM && Number.isInteger(SMTP_PORT) && S
     host: SMTP_HOST,
     port: SMTP_PORT,
     secure: SMTP_SECURE,
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 30_000,
     ...(SMTP_USER ? { auth: { user: SMTP_USER, pass: SMTP_PASS } } : {})
   })
   : null;
@@ -104,6 +107,7 @@ db.exec(`
     pgn TEXT NOT NULL,
     white_xp INTEGER NOT NULL DEFAULT 0,
     black_xp INTEGER NOT NULL DEFAULT 0,
+    ranked INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
   CREATE TABLE IF NOT EXISTS account_tokens (
@@ -139,6 +143,7 @@ ensureColumn("accounts", "email_verified", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("accounts", "token_version", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("games", "white_xp", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("games", "black_xp", "INTEGER NOT NULL DEFAULT 0");
+ensureColumn("games", "ranked", "INTEGER NOT NULL DEFAULT 1");
 removeColumn("accounts", "rating");
 const updateUsernameKey = db.prepare("UPDATE accounts SET username_key = ? WHERE id = ?");
 for (const account of db.prepare("SELECT id, username FROM accounts WHERE username_key IS NULL").all()) {
@@ -151,6 +156,8 @@ db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS account_tokens_pending_email_unique
     ON account_tokens(email COLLATE NOCASE) WHERE purpose = 'verify-email';
   CREATE INDEX IF NOT EXISTS friendships_by_friend ON friendships(friend_id, status, created_at);
+  CREATE INDEX IF NOT EXISTS games_pair_created ON games(white_id, black_id, created_at);
+  CREATE INDEX IF NOT EXISTS games_reverse_pair_created ON games(black_id, white_id, created_at);
 `);
 
 const app = express();
@@ -637,13 +644,16 @@ function finishBotGame(game, outcome, reason) {
   const account = getAccountById(game.userId);
   const botRank = rankForExperience(account.bot_experience).level;
   const reward = experienceForResult(outcome, botRank, 1, account.bot_win_streak);
+  const experienceGained = reason === "resignation"
+    ? -Math.min(10, account.bot_experience)
+    : reward.experience;
   db.prepare("UPDATE accounts SET bot_experience = ?, bot_win_streak = ? WHERE id = ?")
-    .run(account.bot_experience + reward.experience, reward.winStreak, account.id);
+    .run(Math.max(0, account.bot_experience + experienceGained), reward.winStreak, account.id);
   botGames.delete(game.id);
   return {
     outcome,
     reason,
-    experienceGained: reward.experience,
+    experienceGained,
     account: publicAccount(getAccountById(account.id))
   };
 }
@@ -727,12 +737,14 @@ app.get("/api/friends", auth, (req, res) => {
 });
 
 app.post("/api/friends", auth, (req, res) => {
-  const { username } = req.body || {};
+  const submittedUsername = req.body?.username;
+  const username = typeof submittedUsername === "string" ? submittedUsername.trim().normalize("NFKC") : "";
   if (!validUsername(username)) return res.status(400).json({ error: "Enter a valid username." });
   const friend = db.prepare(`
     SELECT id, username, experience, win_streak
-    FROM accounts WHERE username_key = ?
-  `).get(normalizeUsername(username));
+    FROM accounts
+    WHERE username_key = ? OR username = ? COLLATE NOCASE
+  `).get(normalizeUsername(username), username);
   if (!friend) return res.status(404).json({ error: "No account found with that username." });
   if (friend.id === req.account.id) return res.status(400).json({ error: "You cannot add yourself." });
   const existing = db.prepare(`
@@ -785,6 +797,16 @@ function clockSnapshot(game) {
   return clocks;
 }
 
+function hasRecentRankedPairing(firstId, secondId) {
+  return Boolean(db.prepare(`
+    SELECT 1 FROM games
+    WHERE ranked = 1
+      AND created_at >= datetime('now', '-24 hours')
+      AND ((white_id = ? AND black_id = ?) OR (white_id = ? AND black_id = ?))
+    LIMIT 1
+  `).get(firstId, secondId, secondId, firstId));
+}
+
 function finishGame(game, result, reason) {
   if (game.finished) return;
   const clocks = clockSnapshot(game);
@@ -797,24 +819,47 @@ function finishGame(game, result, reason) {
   const blackOutcome = score === 0 ? "win" : score === 0.5 ? "draw" : "loss";
   const whiteRank = rankForExperience(white.experience).level;
   const blackRank = rankForExperience(black.experience).level;
-  const whiteReward = experienceForResult(whiteOutcome, whiteRank, blackRank, white.win_streak);
-  const blackReward = experienceForResult(blackOutcome, blackRank, whiteRank, black.win_streak);
-  const whiteExperience = white.experience + whiteReward.experience;
-  const blackExperience = black.experience + blackReward.experience;
+  const repeatPairing = game.ranked && hasRecentRankedPairing(white.id, black.id);
+  const progressionAllowed = game.ranked && !repeatPairing;
+  const whiteReward = progressionAllowed
+    ? experienceForResult(whiteOutcome, whiteRank, blackRank, white.win_streak)
+    : { experience: 0, winStreak: white.win_streak };
+  const blackReward = progressionAllowed
+    ? experienceForResult(blackOutcome, blackRank, whiteRank, black.win_streak)
+    : { experience: 0, winStreak: black.win_streak };
+  if (reason === "resignation") {
+    const whiteResigned = whiteOutcome === "loss";
+    const resigningReward = whiteResigned ? whiteReward : blackReward;
+    const winnerReward = whiteResigned ? blackReward : whiteReward;
+    const resigningAccount = whiteResigned ? white : black;
+    resigningReward.experience = -Math.min(10, resigningAccount.experience);
+    resigningReward.winStreak = 0;
+    winnerReward.experience = 0;
+    winnerReward.winStreak = whiteResigned ? black.win_streak : white.win_streak;
+  }
+  const whiteExperience = Math.max(0, white.experience + whiteReward.experience);
+  const blackExperience = Math.max(0, black.experience + blackReward.experience);
   const update = db.transaction(() => {
     db.prepare("UPDATE accounts SET experience = ?, win_streak = ? WHERE id = ?")
       .run(whiteExperience, whiteReward.winStreak, white.id);
     db.prepare("UPDATE accounts SET experience = ?, win_streak = ? WHERE id = ?")
       .run(blackExperience, blackReward.winStreak, black.id);
     db.prepare(`
-      INSERT INTO games (id, white_id, black_id, result, pgn, white_xp, black_xp)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO games (id, white_id, black_id, result, pgn, white_xp, black_xp, ranked)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(game.id, white.id, black.id, result, game.chess.pgn(),
-      whiteReward.experience, blackReward.experience);
+      whiteReward.experience, blackReward.experience, game.ranked ? 1 : 0);
   });
   update();
   const payload = {
     gameId: game.id, result, reason, pgn: game.chess.pgn(), clocks,
+    progressionBlocked: game.ranked && repeatPairing
+      ? "Repeat matches against the same opponent do not earn EXP for 24 hours."
+      : !game.ranked
+        ? "Friend challenge games do not affect rank EXP."
+        : reason === "resignation"
+          ? "Resignation gives no EXP to the opponent."
+          : null,
     white: {
       ...publicAccount({ ...white, experience: whiteExperience, win_streak: whiteReward.winStreak }),
       experienceGained: whiteReward.experience
@@ -836,6 +881,7 @@ function matchPlayers(first, second) {
   const players = { [first.userId]: first, [second.userId]: second };
   const game = {
     id, chess, whiteId, blackId, players,
+    ranked: first.rated !== false && second.rated !== false,
     socketIds: { [first.userId]: first.socketId, [second.userId]: second.socketId },
     timeControl: first.timeControl,
     clocks: { w: first.timeControl, b: first.timeControl },
@@ -1046,6 +1092,7 @@ io.on("connection", (socket) => {
       userId: challenge.challengerId,
       socketId: challenger.socketId,
       socket: challenger.socket,
+      rated: false,
       timeControl: challenge.timeControl,
       rank: rankForExperience(getAccountById(challenge.challengerId).experience).level,
       queuedAt: Date.now()
@@ -1053,6 +1100,7 @@ io.on("connection", (socket) => {
       userId: account.id,
       socketId: socket.id,
       socket,
+      rated: false,
       timeControl: challenge.timeControl,
       rank: rankForExperience(account.experience).level,
       queuedAt: Date.now()

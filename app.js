@@ -65,11 +65,6 @@ function setAuthModal(open) {
   if (open) setTimeout(() => $("#username").focus(), 0);
 }
 
-function setFriendModal(open) {
-  $("#friend-modal-backdrop").classList.toggle("hidden", !open);
-  if (open) setTimeout(() => $("#friend-username").focus(), 0);
-}
-
 function setFriendsDrawer(open) {
   const drawer = $("#friends-drawer");
   drawer.classList.toggle("open", open);
@@ -244,7 +239,7 @@ function animatePieceMove(sourceSnapshot, destinationPiece) {
     requestAnimationFrame(() => {
       flight.style.transform = `translate(${destinationRect.left - sourceRect.left}px, ${destinationRect.top - sourceRect.top}px)`;
     });
-    setTimeout(cleanup, 450);
+    setTimeout(cleanup, 250);
   });
 }
 
@@ -397,7 +392,8 @@ function finishBotGame(result) {
   state.progressMode = "bot";
   state.pendingMove = false;
   $("#match-title").textContent = result.outcome === "win" ? "You beat the bot!" : result.outcome === "draw" ? "Draw game." : "Bot game over.";
-  $("#match-description").textContent = `${result.reason} · +${result.experienceGained} Bot EXP`;
+  const experienceLabel = `${result.experienceGained > 0 ? "+" : ""}${result.experienceGained} Bot EXP`;
+  $("#match-description").textContent = `${result.reason} · ${experienceLabel}`;
   $("#match-button").disabled = false;
   $("#match-button").innerHTML = 'Find online player <span class="button-arrow">↗</span>';
   $("#bot-button").disabled = false;
@@ -406,10 +402,11 @@ function finishBotGame(result) {
   $("#board-hint").textContent = result.outcome === "win" ? "You won against the bot." : result.outcome === "draw" ? "The game is a draw." : "The bot won this game.";
   setGameStatus(`BOT GAME · ${result.outcome.toUpperCase()}`);
   updatePlayerBars();
+  renderFriends();
   showProgressNotification();
   updateTimeControl();
   const rankUp = state.account.botRank.level > previousRank;
-  toast(`${result.outcome === "win" ? "You beat the bot!" : result.outcome === "draw" ? "Draw game." : "Bot game over."} +${result.experienceGained} Bot EXP${rankUp ? ` · Bot Rank ${state.account.botRank.level}` : ""}`);
+  toast(`${result.outcome === "win" ? "You beat the bot!" : result.outcome === "draw" ? "Draw game." : "Bot game over."} ${experienceLabel}${rankUp ? ` · Bot Rank ${state.account.botRank.level}` : ""}`);
 }
 
 async function startBotGame() {
@@ -451,6 +448,7 @@ async function startBotGame() {
     updatePlayerBars();
     renderBoard(match.lastMove ? { animateMove: match.lastMove } : {});
     renderMoves();
+    renderFriends();
     setGameStatus("BOT GAME IN PROGRESS", true);
     updateTimeControl();
     $("#play-area").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -648,6 +646,7 @@ function setMatchmaking(queued) {
     state.queuedAt = null;
   }
   updateTimeControl();
+  renderFriends();
 }
 
 function resetGame() {
@@ -735,6 +734,7 @@ function setUpSocket() {
     state.color = match.color;
     state.orientation = match.color;
     state.opponent = match.opponent;
+    renderFriends();
     state.chess = new Chess(match.fen);
     state.pendingMove = false;
     state.lastMove = null;
@@ -826,18 +826,22 @@ function setUpSocket() {
     const won = (result.result === "1-0" && state.color === "white") || (result.result === "0-1" && state.color === "black");
     const drawn = result.result === "1/2-1/2";
     const headline = won ? "You won!" : drawn ? "Draw game." : "Game over.";
+    const experienceLabel = `${updatedAccount.experienceGained > 0 ? "+" : ""}${updatedAccount.experienceGained} EXP`;
     $("#match-title").textContent = headline;
-    $("#match-description").textContent = `${result.reason} · +${updatedAccount.experienceGained} EXP`;
+    $("#match-description").textContent = result.progressionBlocked
+      ? `${result.reason} · ${experienceLabel} · ${result.progressionBlocked}`
+      : `${result.reason} · ${experienceLabel}`;
     $("#match-button").disabled = false;
     $("#match-button").innerHTML = '<span class="play-icon">↻</span> Find another match <span class="button-arrow">↗</span>';
     $("#resign-button").disabled = true;
     $("#board-hint").textContent = headline;
     setGameStatus(`${result.result} · ${result.reason.toUpperCase()}`);
     const rankUp = previousRank !== undefined && updatedAccount.rank.level > previousRank;
-    toast(`${headline} +${updatedAccount.experienceGained} EXP${rankUp ? ` · Rank ${updatedAccount.rank.level}` : ""}`);
+    toast(`${headline} ${experienceLabel}${rankUp ? ` · Rank ${updatedAccount.rank.level}` : ""}`);
     state.gameId = null;
     $("#bot-button").disabled = false;
     $("#bot-button").textContent = "Play vs bot";
+    renderFriends();
     const meta = document.querySelectorAll(".match-meta span");
     meta[1].textContent = "Rank-based matchmaking";
     meta[2].textContent = "Worldwide player pool";
@@ -935,7 +939,6 @@ function renderFriends() {
     list.append(row);
     });
   };
-  renderAccepted($("#friends-list"), state.friends, 5);
   renderAccepted($("#drawer-friends-list"), state.friends);
   $("#friend-count").textContent = String(state.friends.length);
 
@@ -1186,7 +1189,6 @@ $("#modal-backdrop").addEventListener("click", (event) => { if (event.target ===
 $("#friends-toggle").addEventListener("click", () => setFriendsDrawer(!$("#friends-drawer").classList.contains("open")));
 $("#friends-drawer-close").addEventListener("click", () => setFriendsDrawer(false));
 $("#friends-drawer-backdrop").addEventListener("click", () => setFriendsDrawer(false));
-$("#drawer-add-friend").addEventListener("click", () => state.account ? setFriendModal(true) : setAuthModal(true));
 $("#forgot-username-open").addEventListener("click", () => {
   setAuthModal(false);
   setRecoveryModal("username");
@@ -1209,12 +1211,14 @@ $("#challenge-decline").addEventListener("click", () => {
   if (!state.activeChallenge?.incoming) return;
   state.socket?.emit("challenge:respond", { challengeId: state.activeChallenge.id, accept: false });
   state.activeChallenge = null;
+  renderFriends();
   $("#challenge-modal-backdrop").classList.add("hidden");
 });
 $("#challenge-accept").addEventListener("click", () => {
   if (!state.activeChallenge?.incoming) return;
   state.socket?.emit("challenge:respond", { challengeId: state.activeChallenge.id, accept: true });
   state.activeChallenge = null;
+  renderFriends();
   $("#challenge-modal-backdrop").classList.add("hidden");
   toast("Starting your friend match…");
 });
@@ -1227,12 +1231,6 @@ document.querySelectorAll(".time-option").forEach((option) => option.addEventLis
   state.timeControl = Number(option.dataset.timeControl);
   updateTimeControl();
 }));
-$("#friends-shortcut").addEventListener("click", () => setFriendsDrawer(true));
-$("#community-friends").addEventListener("click", () => setFriendsDrawer(true));
-$("#friends-footer").addEventListener("click", () => setFriendsDrawer(true));
-$("#add-friend-open").addEventListener("click", () => state.account ? setFriendModal(true) : setAuthModal(true));
-$("#friend-modal-close").addEventListener("click", () => setFriendModal(false));
-$("#friend-modal-backdrop").addEventListener("click", (event) => { if (event.target === $("#friend-modal-backdrop")) setFriendModal(false); });
 $("#admin-open").addEventListener("click", () => setAdminModal(true));
 $("#admin-footer-open").addEventListener("click", () => setAdminModal(true));
 $("#admin-modal-close").addEventListener("click", () => setAdminModal(false));
@@ -1290,15 +1288,28 @@ $("#admin-users").addEventListener("click", async (event) => {
     if (button.isConnected) button.disabled = false;
   }
 });
-$("#friend-form").addEventListener("submit", async (event) => {
+$("#drawer-friend-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const form = new FormData(event.currentTarget);
+  if (!state.account) {
+    setFriendsDrawer(false);
+    setAuthModal(true);
+    return;
+  }
+  const formElement = event.currentTarget;
+  const form = new FormData(formElement);
+  const username = String(form.get("username") || "").trim();
+  const submitButton = formElement.querySelector("button[type=submit]");
+  submitButton.disabled = true;
   try {
-    const result = await api("/api/friends", { method: "POST", body: JSON.stringify({ username: form.get("username") }) });
+    const result = await api("/api/friends", { method: "POST", body: JSON.stringify({ username }) });
     toast(result.message);
-    event.currentTarget.reset();
+    formElement.reset();
     await loadFriends();
-  } catch (error) { toast(error.message); }
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    submitButton.disabled = false;
+  }
 });
 $("#forgot-username-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -1364,7 +1375,7 @@ $("#flip-board").addEventListener("click", () => {
   renderBoard();
 });
 $("#resign-button").addEventListener("click", () => {
-  if (!state.gameId || !confirm("Resign this game? Your opponent will win.")) return;
+  if (!state.gameId || !confirm("Resign this game? Your opponent will win, and you will lose up to 10 EXP.")) return;
   if (state.mode === "bot") {
     $("#resign-button").disabled = true;
     api(`/api/bot/games/${encodeURIComponent(state.gameId)}/resign`, { method: "POST" })
@@ -1381,7 +1392,6 @@ $("#bot-button").addEventListener("click", startBotGame);
 window.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     setAuthModal(false);
-    setFriendModal(false);
     setAdminModal(false);
     setFriendsDrawer(false);
     $("#recovery-modal-backdrop").classList.add("hidden");

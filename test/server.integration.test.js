@@ -41,6 +41,7 @@ async function request(base, route, token, body, method, adminKey) {
       ...(adminKey ? { "X-Admin-Key": adminKey } : {}),
       ...(body === undefined ? {} : { "Content-Type": "application/json" })
     },
+    signal: AbortSignal.timeout(10_000),
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   });
   return { status: response.status, data: response.status === 204 ? null : await response.json() };
@@ -74,7 +75,11 @@ function waitForServer(child) {
 
 async function createSmtpCapture() {
   const messages = [];
+  const sockets = new Set();
   const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.on("error", (error) => console.error("SMTP test socket error:", error.message));
     let buffer = "";
     let message = "";
     let collectingMessage = false;
@@ -123,7 +128,11 @@ async function createSmtpCapture() {
   return {
     messages,
     port: server.address().port,
-    close: () => new Promise((resolve) => server.close(resolve))
+    close: async () => {
+      const closed = new Promise((resolve) => server.close(resolve));
+      sockets.forEach((socket) => socket.destroy());
+      await closed;
+    }
   };
 }
 
@@ -170,6 +179,9 @@ test("accounts, friend requests, and authoritative online game flow work togethe
       FRONTEND_URL: "https://chessonline.example.github.io/chessogithub/",
       SMTP_HOST: "127.0.0.1",
       SMTP_PORT: String(smtp.port),
+      SMTP_SECURE: "false",
+      SMTP_USER: "",
+      SMTP_PASS: "",
       SMTP_FROM: "ChessOnline <noreply@example.com>",
       PORT: "0"
     },
@@ -201,7 +213,10 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     assert.match(preflightResponse.headers.get("access-control-allow-headers"), /X-Admin-Key/i);
     const homeResponse = await fetch(base);
     assert.equal(homeResponse.status, 200);
-    assert.match(await homeResponse.text(), /<script type="module" src="\.\/app\.js"><\/script>/);
+    const homeHtml = await homeResponse.text();
+    assert.match(homeHtml, /<script type="module" src="\.\/app\.js"><\/script>/);
+    assert.match(homeHtml, /id="drawer-friend-form"/);
+    assert.doesNotMatch(homeHtml, /friend-modal-backdrop|community-strip/);
     const appSourceResponse = await fetch(`${base}/app.js`);
     assert.equal(appSourceResponse.status, 200);
     assert.match(await appSourceResponse.text(), /await import\(new URL\("\/vendor\/chess\.js", API_URL\)\)/);
@@ -290,12 +305,19 @@ test("accounts, friend requests, and authoritative online game flow work togethe
       password: "new-valid-password"
     })).status, 200);
 
-    assert.equal((await request(base, "/api/friends", alice.data.token, { username: bob.data.account.username })).status, 201);
+    assert.equal((await request(base, "/api/friends", alice.data.token, {
+      username: ` ${bob.data.account.username.toUpperCase()} `
+    })).status, 201);
     assert.equal((await request(base, "/api/friends", bob.data.token)).data.incoming[0].username, alice.data.account.username);
     assert.equal((await request(base, `/api/friends/${alice.data.account.id}/accept`, bob.data.token, {})).status, 200);
     const aliceFriends = await request(base, "/api/friends", alice.data.token);
     assert.equal(aliceFriends.data.friends[0].username, bob.data.account.username);
     assert.equal(aliceFriends.data.friends[0].rank.level, 1);
+    const progressionSeed = new Database(databasePath);
+    const seedExperience = progressionSeed.prepare("UPDATE accounts SET experience = 30 WHERE id = ?");
+    seedExperience.run(alice.data.account.id);
+    seedExperience.run(bob.data.account.id);
+    progressionSeed.close();
 
     const socketOptions = {
       transports: ["polling", "websocket"],
@@ -353,16 +375,37 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     assert.equal(results[0].pgn.includes("1. e4 e5"), true);
     assert.equal(Object.hasOwn(results[0].white, "rating"), false);
     assert.equal(Object.hasOwn(results[0].black, "rating"), false);
-    assert.equal(results[0].white.experience, 15);
+    assert.equal(results[0].white.experience, 20);
+    assert.equal(results[0].white.experienceGained, -10);
     assert.equal(results[0].black.experience, 30);
     assert.equal(results[0].white.rank.level, 1);
-    assert.equal(results[0].black.experienceGained, 30);
+    assert.equal(results[0].black.experienceGained, 0);
     const [aliceProfile, bobProfile] = await Promise.all([
       request(base, "/api/me", alice.data.token),
       request(base, "/api/me", bob.data.token)
     ]);
-    assert.equal(aliceProfile.data.account.experience, aliceGame.color === "white" ? 15 : 30);
-    assert.equal(bobProfile.data.account.experience, bobGame.color === "white" ? 15 : 30);
+    assert.equal(aliceProfile.data.account.experience, aliceGame.color === "white" ? 20 : 30);
+    assert.equal(bobProfile.data.account.experience, bobGame.color === "white" ? 20 : 30);
+
+    const aliceRematch = once(aliceSocket, "match:found");
+    const bobRematch = once(bobSocket, "match:found");
+    aliceSocket.emit("match:join", { timeControl: 180_000 });
+    bobSocket.emit("match:join", { timeControl: 180_000 });
+    const [aliceRematchGame, bobRematchGame] = await Promise.all([aliceRematch, bobRematch]);
+    assert.equal(aliceRematchGame.gameId, bobRematchGame.gameId);
+    const blackWinnerSocket = aliceGame.color === "black" ? aliceSocket : bobSocket;
+    const rematchResults = Promise.all([once(aliceSocket, "game:over"), once(bobSocket, "game:over")]);
+    blackWinnerSocket.emit("game:resign", { gameId: aliceRematchGame.gameId });
+    const repeatedGameResult = (await rematchResults)[0];
+    assert.match(repeatedGameResult.progressionBlocked, /24 hours/);
+    const resigningSide = blackWinnerSocket === aliceSocket ? aliceRematchGame.color : bobRematchGame.color;
+    const resigningAccount = resigningSide === "black" ? repeatedGameResult.black : repeatedGameResult.white;
+    const nonResigningAccount = resigningSide === "black" ? repeatedGameResult.white : repeatedGameResult.black;
+    assert.equal(resigningAccount.experienceGained, -10);
+    assert.equal(resigningAccount.experience, 20);
+    assert.equal(nonResigningAccount.experienceGained, 0);
+    assert.equal((await request(base, "/api/me", alice.data.token)).data.account.experience, aliceGame.color === "black" ? 20 : 0);
+    assert.equal((await request(base, "/api/me", bob.data.token)).data.account.experience, bobGame.color === "black" ? 20 : 0);
     const botMatch = await request(base, "/api/bot/matches", alice.data.token, {});
     assert.equal(botMatch.status, 201);
     assert.equal(botMatch.data.opponent.username, "Chess Bot");
@@ -398,7 +441,8 @@ test("accounts, friend requests, and authoritative online game flow work togethe
       {}
     );
     assert.equal(botResignation.data.result.outcome, "loss");
-    assert.equal(botResignation.data.result.account.botExperience, 15);
+    assert.equal(botResignation.data.result.account.botExperience, 0);
+    assert.equal(botResignation.data.result.experienceGained, 0);
     const afterBotMatch = await request(base, "/api/me", alice.data.token);
     assert.equal(afterBotMatch.data.account.experience, aliceProfile.data.account.experience);
     assert.equal(afterBotMatch.data.account.botExperience, 15);

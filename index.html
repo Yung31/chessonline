@@ -41,7 +41,6 @@
           <p>Ranked play, matchmaking, challenge friends.</p>
           <div class="hero-actions">
             <button class="button button-primary" id="play-button">Start Matchmaking <span class="button-arrow">↗</span></button>
-            <button class="button button-quiet" id="friends-shortcut">Friends</button>
           </div>
           <div class="hero-footnote"><span class="footnote-icon">◷</span> RANKED MATCHES · RAPID OR BLITZ</div>
         </div>
@@ -98,14 +97,6 @@
         </div>
       </section>
 
-      <section class="community-strip">
-        <div class="community-copy"><div class="eyebrow"><span class="eyebrow-rule"></span> FRIENDS</div><h2>Play with<br><span class="headline-accent">your people.</span></h2><p>Add players by username, see who is online, and keep your friends list in one place.</p><button class="button button-outline" id="community-friends">Manage friends <span class="button-arrow">↗</span></button></div>
-        <div class="friends-card">
-          <div class="friends-head"><div><span class="section-kicker">FRIENDS LIST</span><h3>Friends</h3></div><button id="add-friend-open" class="icon-button" aria-label="Add friend">＋</button></div>
-          <div class="friends-rows" id="friends-list"><div class="friends-empty"><span>♙</span><b>No friends yet.</b><small>Sign in to add players by username.</small></div></div>
-          <button class="friends-foot" id="friends-footer">Manage friends <span>↗</span></button>
-        </div>
-      </section>
     </main>
     <footer><a class="brand footer-brand" href="#"><span class="brand-mark">♞</span><span class="brand-wordmark">chess<span class="brand-light">online</span><i class="brand-swoosh"></i></span></a><span>ONLINE CHESS · RAPID · BLITZ</span><span>CHESSONLINE <b>♟</b></span><button class="footer-admin hidden" id="admin-footer-open" type="button">Admin controls</button></footer>
   </div>
@@ -117,7 +108,13 @@
       <div><span class="section-kicker">COMMUNITY</span><h2>Friends</h2></div>
       <button class="modal-close" id="friends-drawer-close" type="button" aria-label="Close friends sidebar">×</button>
     </div>
-    <button class="button button-primary drawer-add" id="drawer-add-friend" type="button">Add a friend <span class="button-arrow">＋</span></button>
+    <form class="drawer-search" id="drawer-friend-form">
+      <label for="drawer-friend-username">Add by username</label>
+      <div class="drawer-search-row">
+        <input id="drawer-friend-username" name="username" type="search" autocomplete="off" placeholder="Search username" required>
+        <button class="button button-primary" type="submit">Add</button>
+      </div>
+    </form>
     <div class="drawer-section"><h3>Friends <span id="friend-count">0</span></h3><div class="friends-rows" id="drawer-friends-list"></div></div>
     <div class="drawer-section"><h3>Incoming requests <span id="incoming-count">0</span></h3><div id="drawer-incoming-requests"></div></div>
     <div class="drawer-section"><h3>Sent requests <span id="outgoing-count">0</span></h3><div id="drawer-outgoing-requests"></div></div>
@@ -169,16 +166,6 @@
       <h2 id="challenge-title">A game<br><span class="headline-accent">awaits.</span></h2>
       <p class="modal-intro" id="challenge-message"></p>
       <div class="challenge-actions"><button class="button button-outline" id="challenge-decline" type="button">Decline</button><button class="button button-primary" id="challenge-accept" type="button">Accept <span class="button-arrow">↗</span></button></div>
-    </section>
-  </div>
-  <div class="modal-backdrop hidden" id="friend-modal-backdrop">
-    <section class="auth-modal friend-modal" role="dialog" aria-modal="true" aria-labelledby="friend-modal-title">
-      <button class="modal-close" id="friend-modal-close" aria-label="Close dialog">×</button>
-      <div class="modal-brand">♙</div><div class="eyebrow"><span class="eyebrow-rule"></span> FRIENDS LIST</div>
-      <h2 id="friend-modal-title">Add a<br><span class="headline-accent">friend.</span></h2>
-      <p class="modal-intro">Add a friend by their ChessOnline username.</p>
-      <form id="friend-form"><label for="friend-username">Friend’s username</label><input id="friend-username" name="username" placeholder="e.g. knightowl" required><button class="button button-primary auth-submit">Send friend request <span class="button-arrow">↗</span></button></form>
-      <div id="incoming-requests"></div>
     </section>
   </div>
   <div class="modal-backdrop hidden" id="admin-key-modal-backdrop">
