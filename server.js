@@ -243,6 +243,15 @@ const challenges = new Map();
 const pendingChallenges = new Map();
 const queue = [];
 const userSockets = new Map();
+const tournaments = new Map();
+const tournamentMembership = new Map();
+const TOURNAMENT_SIZE = 16;
+const TOURNAMENT_ROUNDS = [
+  "Round of 16",
+  "Quarterfinals",
+  "Semifinals",
+  "Final"
+];
 
 function publicAccount(account) {
   const experience = account.experience || 0;
@@ -807,13 +816,17 @@ function hasRecentRankedPairing(firstId, secondId) {
   `).get(firstId, secondId, secondId, firstId));
 }
 
-function finishGame(game, result, reason) {
+function finishGame(game, result, reason, resignedById = null) {
   if (game.finished) return;
   const clocks = clockSnapshot(game);
   if (reason === "timeout") clocks[game.chess.turn()] = 0;
-  game.finished = true;
   const white = getAccountById(game.whiteId);
   const black = getAccountById(game.blackId);
+  if (resignedById && resignedById !== white.id && resignedById !== black.id) {
+    throw new Error("Resigning player is not part of this game.");
+  }
+  const isResignation = reason === "resignation" || resignedById !== null;
+  game.finished = true;
   const score = result === "1-0" ? 1 : result === "0-1" ? 0 : 0.5;
   const whiteOutcome = score === 1 ? "win" : score === 0.5 ? "draw" : "loss";
   const blackOutcome = score === 0 ? "win" : score === 0.5 ? "draw" : "loss";
@@ -827,8 +840,8 @@ function finishGame(game, result, reason) {
   const blackReward = progressionAllowed
     ? experienceForResult(blackOutcome, blackRank, whiteRank, black.win_streak)
     : { experience: 0, winStreak: black.win_streak };
-  if (reason === "resignation") {
-    const whiteResigned = whiteOutcome === "loss";
+  if (isResignation) {
+    const whiteResigned = resignedById ? resignedById === white.id : whiteOutcome === "loss";
     const resigningReward = whiteResigned ? whiteReward : blackReward;
     const winnerReward = whiteResigned ? blackReward : whiteReward;
     const resigningAccount = whiteResigned ? white : black;
@@ -853,11 +866,12 @@ function finishGame(game, result, reason) {
   update();
   const payload = {
     gameId: game.id, result, reason, pgn: game.chess.pgn(), clocks,
+    tournamentId: game.tournament?.id || null,
     progressionBlocked: game.ranked && repeatPairing
       ? "Repeat matches against the same opponent do not earn EXP for 24 hours."
       : !game.ranked
         ? "Friend challenge games do not affect rank EXP."
-        : reason === "resignation"
+        : isResignation
           ? "Resignation gives no EXP to the opponent."
           : null,
     white: {
@@ -871,12 +885,14 @@ function finishGame(game, result, reason) {
   };
   emitToPlayer(game, white.id, "game:over", payload);
   emitToPlayer(game, black.id, "game:over", payload);
+  if (game.tournament) resolveTournamentGame(game, result);
 }
 
-function matchPlayers(first, second) {
+function matchPlayers(first, second, tournamentContext = null) {
   const id = crypto.randomUUID();
   const chess = new Chess();
-  const whiteId = Math.random() < 0.5 ? first.userId : second.userId;
+  const whiteId = tournamentContext?.whiteId ||
+    (Math.random() < 0.5 ? first.userId : second.userId);
   const blackId = whiteId === first.userId ? second.userId : first.userId;
   const players = { [first.userId]: first, [second.userId]: second };
   const game = {
@@ -885,7 +901,13 @@ function matchPlayers(first, second) {
     socketIds: { [first.userId]: first.socketId, [second.userId]: second.socketId },
     timeControl: first.timeControl,
     clocks: { w: first.timeControl, b: first.timeControl },
-    turnStartedAt: Date.now(), finished: false
+    turnStartedAt: Date.now(), finished: false,
+    tournament: tournamentContext ? {
+      id: tournamentContext.id,
+      roundIndex: tournamentContext.roundIndex,
+      matchIndex: tournamentContext.matchIndex,
+      tiebreakNumber: tournamentContext.tiebreakNumber
+    } : null
   };
   games.set(id, game);
   for (const [userId, entry] of Object.entries(players)) {
@@ -893,13 +915,18 @@ function matchPlayers(first, second) {
       gameId: id,
       color: userId === whiteId ? "white" : "black",
       opponent: publicAccount(getAccountById(userId === whiteId ? blackId : whiteId)),
-      fen: chess.fen(), clocks: game.clocks, timeControl: game.timeControl
+      fen: chess.fen(), clocks: game.clocks, timeControl: game.timeControl,
+      tournamentId: game.tournament?.id || null,
+      tournamentRound: game.tournament ? game.tournament.roundIndex + 1 : null,
+      tiebreakNumber: game.tournament?.tiebreakNumber || 0
     });
   }
+  return game;
 }
 
 function playerIsBusy(userId, ignoreChallengeId = null) {
   return queue.some((entry) => entry.userId === userId) ||
+    tournamentMembership.has(userId) ||
     [...botGames.values()].some((game) => game.userId === userId) ||
     [...games.values()].some((game) => !game.finished && game.players[userId]) ||
     (pendingChallenges.has(userId) && pendingChallenges.get(userId) !== ignoreChallengeId);
@@ -919,6 +946,235 @@ function activeSocketFor(userId) {
     if (socket) return { socketId, socket };
   }
   return null;
+}
+
+function tournamentPlayerView(userId) {
+  const account = getAccountById(userId);
+  if (!account) return null;
+  return {
+    id: account.id,
+    username: account.username,
+    rank: rankForExperience(account.experience).level
+  };
+}
+
+function publicTournamentState(tournament) {
+  const entrants = Array.from({ length: TOURNAMENT_SIZE }, (_unused, index) => {
+    const entrant = tournament.players[index];
+    if (!entrant) return null;
+    return {
+      ...tournamentPlayerView(entrant.userId),
+      status: entrant.userId === tournament.championId
+        ? "champion"
+        : tournament.eliminated.has(entrant.userId)
+          ? "eliminated"
+          : "active"
+    };
+  });
+  const rounds = TOURNAMENT_ROUNDS.map((title, roundIndex) => {
+    const matchCount = TOURNAMENT_SIZE / (2 ** (roundIndex + 1));
+    const roundMatches = tournament.rounds[roundIndex] || [];
+    return {
+      title,
+      matches: Array.from({ length: matchCount }, (_unused, matchIndex) => {
+        const match = roundMatches[matchIndex];
+        const playerIds = match?.playerIds || (roundIndex === 0
+          ? [tournament.players[matchIndex * 2]?.userId || null, tournament.players[matchIndex * 2 + 1]?.userId || null]
+          : [null, null]);
+        return {
+          players: playerIds.map((id) => id ? tournamentPlayerView(id) : null),
+          status: match?.status || (roundIndex === 0 ? "searching" : "waiting"),
+          winnerId: match?.winnerId || null,
+          tiebreaks: match?.tiebreaks || 0
+        };
+      })
+    };
+  });
+  return {
+    id: tournament.id,
+    status: tournament.status,
+    timeControl: tournament.timeControl,
+    playerCount: tournament.players.length,
+    maxPlayers: TOURNAMENT_SIZE,
+    currentRound: tournament.currentRound,
+    championId: tournament.championId,
+    entrants,
+    rounds
+  };
+}
+
+function broadcastTournamentState(tournament) {
+  const payload = publicTournamentState(tournament);
+  for (const entrant of tournament.players) {
+    for (const socketId of userSockets.get(entrant.userId) || []) {
+      io.to(socketId).emit("tournament:state", payload);
+    }
+  }
+}
+
+function tournamentMatchEntry(userId, timeControl) {
+  const active = activeSocketFor(userId);
+  if (!active) return null;
+  return {
+    userId,
+    socketId: active.socketId,
+    socket: active.socket,
+    timeControl,
+    rank: rankForExperience(getAccountById(userId).experience).level,
+    queuedAt: Date.now()
+  };
+}
+
+function startTournamentMatch(tournament, match, forcedWhiteId = null) {
+  if (tournament.status !== "playing" || match.status === "completed" || match.gameId) return;
+  const [firstId, secondId] = match.playerIds;
+  const firstActive = activeSocketFor(firstId);
+  const secondActive = activeSocketFor(secondId);
+  if (!firstActive || !secondActive) {
+    match.status = "waiting";
+    broadcastTournamentState(tournament);
+    if (!match.presenceTimer) {
+      match.presenceTimer = setTimeout(() => {
+        match.presenceTimer = null;
+        if (tournament.status !== "playing" || match.status !== "waiting") return;
+        const firstNow = activeSocketFor(firstId);
+        const secondNow = activeSocketFor(secondId);
+        if (!firstNow && !secondNow) {
+          broadcastTournamentState(tournament);
+          return;
+        }
+        if (!firstNow || !secondNow) {
+          const winnerId = firstNow ? firstId : secondId;
+          const loserId = firstNow ? secondId : firstId;
+          match.status = "completed";
+          match.winnerId = winnerId;
+          tournament.eliminated.add(loserId);
+          settleTournamentRound(tournament);
+          return;
+        }
+        startTournamentMatch(tournament, match, forcedWhiteId);
+      }, 30_000);
+      match.presenceTimer.unref();
+    }
+    return;
+  }
+  clearTimeout(match.presenceTimer);
+  match.presenceTimer = null;
+  const first = tournamentMatchEntry(firstId, match.tiebreaks ? 180_000 : tournament.timeControl);
+  const second = tournamentMatchEntry(secondId, match.tiebreaks ? 180_000 : tournament.timeControl);
+  if (!first || !second) return;
+  match.status = match.tiebreaks ? "tiebreak" : "playing";
+  const game = matchPlayers(first, second, {
+    id: tournament.id,
+    roundIndex: tournament.currentRound,
+    matchIndex: match.index,
+    tiebreakNumber: match.tiebreaks,
+    ...(forcedWhiteId ? { whiteId: forcedWhiteId } : {})
+  });
+  match.gameId = game.id;
+  broadcastTournamentState(tournament);
+}
+
+function startTournament(tournament) {
+  tournament.status = "playing";
+  tournament.currentRound = 0;
+  tournament.rounds[0] = Array.from({ length: TOURNAMENT_SIZE / 2 }, (_unused, index) => ({
+    index,
+    playerIds: [
+      tournament.players[index * 2].userId,
+      tournament.players[index * 2 + 1].userId
+    ],
+    gameId: null,
+    winnerId: null,
+    status: "waiting",
+    tiebreaks: 0,
+    presenceTimer: null
+  }));
+  broadcastTournamentState(tournament);
+  for (const match of tournament.rounds[0]) startTournamentMatch(tournament, match);
+}
+
+function settleTournamentRound(tournament) {
+  const completedRound = tournament.rounds[tournament.currentRound] || [];
+  if (!completedRound.length || !completedRound.every((match) => match.status === "completed")) {
+    broadcastTournamentState(tournament);
+    return;
+  }
+  const winners = completedRound.map((match) => match.winnerId).filter(Boolean);
+  if (tournament.currentRound === TOURNAMENT_ROUNDS.length - 1) {
+    tournament.status = "completed";
+    tournament.championId = winners[0] || null;
+    broadcastTournamentState(tournament);
+    for (const entrant of tournament.players) {
+      if (tournamentMembership.get(entrant.userId) === tournament.id) {
+        tournamentMembership.delete(entrant.userId);
+      }
+    }
+    setTimeout(() => tournaments.delete(tournament.id), 10 * 60_000).unref();
+    return;
+  }
+  if (!winners.length) {
+    tournament.status = "completed";
+    broadcastTournamentState(tournament);
+    for (const entrant of tournament.players) tournamentMembership.delete(entrant.userId);
+    setTimeout(() => tournaments.delete(tournament.id), 10 * 60_000).unref();
+    return;
+  }
+  tournament.currentRound += 1;
+  const nextMatches = [];
+  for (let index = 0; index < winners.length; index += 2) {
+    nextMatches.push({
+      index: nextMatches.length,
+      playerIds: [winners[index], winners[index + 1]],
+      gameId: null,
+      winnerId: null,
+      status: "waiting",
+      tiebreaks: 0,
+      presenceTimer: null
+    });
+  }
+  tournament.rounds[tournament.currentRound] = nextMatches;
+  broadcastTournamentState(tournament);
+  for (const match of nextMatches) startTournamentMatch(tournament, match);
+}
+
+function resolveTournamentGame(game, result) {
+  const tournament = tournaments.get(game.tournament.id);
+  const match = tournament?.rounds[game.tournament.roundIndex]?.[game.tournament.matchIndex];
+  if (!tournament || !match || match.gameId !== game.id) return;
+  match.gameId = null;
+  if (result === "1/2-1/2") {
+    match.tiebreaks += 1;
+    match.status = "tiebreak";
+    broadcastTournamentState(tournament);
+    startTournamentMatch(tournament, match, game.blackId);
+    return;
+  }
+  const winnerId = result === "1-0" ? game.whiteId : game.blackId;
+  const loserId = winnerId === game.whiteId ? game.blackId : game.whiteId;
+  match.status = "completed";
+  match.winnerId = winnerId;
+  tournament.eliminated.add(loserId);
+  settleTournamentRound(tournament);
+}
+
+function leaveTournament(userId, socket) {
+  const tournamentId = tournamentMembership.get(userId);
+  const tournament = tournaments.get(tournamentId);
+  if (!tournament) {
+    tournamentMembership.delete(userId);
+    socket?.emit("tournament:left");
+    return;
+  }
+  if (tournament.status !== "searching") {
+    socket?.emit("tournament:error", { error: "This tournament has started and cannot be left." });
+    return;
+  }
+  tournament.players = tournament.players.filter((entrant) => entrant.userId !== userId);
+  tournamentMembership.delete(userId);
+  if (tournament.players.length) broadcastTournamentState(tournament);
+  else tournaments.delete(tournament.id);
+  socket?.emit("tournament:left");
 }
 
 function clearChallenge(challenge) {
@@ -962,10 +1218,24 @@ io.on("connection", (socket) => {
       gameId: game.id, color: account.id === game.whiteId ? "white" : "black",
       opponent: publicAccount(getAccountById(opponentId)),
       fen: game.chess.fen(), history: game.chess.history(), clocks: clockSnapshot(game),
-      timeControl: game.timeControl, turn: game.chess.turn(), check: game.chess.isCheck(), lastMove
+      timeControl: game.timeControl, turn: game.chess.turn(), check: game.chess.isCheck(), lastMove,
+      tournamentId: game.tournament?.id || null
     });
     emitToPlayer(game, opponentId, "game:opponent-reconnected", {});
   }
+
+  const tournamentId = tournamentMembership.get(account.id);
+  const tournament = tournaments.get(tournamentId);
+  if (tournament) {
+    socket.emit("tournament:state", publicTournamentState(tournament));
+    if (tournament.status === "playing") {
+      for (const match of tournament.rounds[tournament.currentRound] || []) {
+        if (match.status === "waiting" && match.playerIds.includes(account.id)) {
+          startTournamentMatch(tournament, match);
+        }
+      }
+    }
+  } else socket.emit("tournament:left");
 
   socket.on("match:join", (options = {}) => {
     const timeControl = options && typeof options === "object" ? options.timeControl ?? 600_000 : 600_000;
@@ -1004,6 +1274,48 @@ io.on("connection", (socket) => {
     if (index >= 0) queue.splice(index, 1);
     socket.emit("match:left");
   });
+
+  socket.on("tournament:join", (options = {}) => {
+    const timeControl = options && typeof options === "object" ? options.timeControl ?? 600_000 : 600_000;
+    if (![180_000, 600_000].includes(timeControl)) {
+      socket.emit("tournament:error", { error: "Choose a supported time control." });
+      return;
+    }
+    const existingId = tournamentMembership.get(account.id);
+    const existing = tournaments.get(existingId);
+    if (existing) {
+      socket.emit("tournament:state", publicTournamentState(existing));
+      return;
+    }
+    if (existingId) tournamentMembership.delete(account.id);
+    if (playerIsBusy(account.id)) {
+      socket.emit("tournament:error", { error: "Finish your current game or leave other matchmaking before joining a tournament." });
+      return;
+    }
+    let target = [...tournaments.values()].find((entry) =>
+      entry.status === "searching" && entry.timeControl === timeControl && entry.players.length < TOURNAMENT_SIZE
+    );
+    if (!target) {
+      target = {
+        id: crypto.randomUUID(),
+        timeControl,
+        status: "searching",
+        players: [],
+        rounds: [],
+        currentRound: 0,
+        championId: null,
+        eliminated: new Set(),
+        createdAt: Date.now()
+      };
+      tournaments.set(target.id, target);
+    }
+    target.players.push({ userId: account.id });
+    tournamentMembership.set(account.id, target.id);
+    if (target.players.length === TOURNAMENT_SIZE) startTournament(target);
+    else broadcastTournamentState(target);
+  });
+
+  socket.on("tournament:leave", () => leaveTournament(account.id, socket));
 
   socket.on("challenge:send", ({ friendId, timeControl = 600_000 } = {}) => {
     if (typeof friendId !== "string" || friendId === account.id ||
@@ -1110,7 +1422,7 @@ io.on("connection", (socket) => {
   socket.on("game:resign", ({ gameId } = {}) => {
     const game = games.get(gameId);
     if (!game || game.finished || !game.players[account.id] || game.socketIds[account.id] !== socket.id) return;
-    finishGame(game, account.id === game.whiteId ? "0-1" : "1-0", "resignation");
+    finishGame(game, account.id === game.whiteId ? "0-1" : "1-0", "resignation", account.id);
   });
 
   socket.on("game:move", ({ gameId, from, to, promotion } = {}) => {
@@ -1150,6 +1462,9 @@ io.on("connection", (socket) => {
     if (!remaining?.size) {
       userSockets.delete(account.id);
       io.emit("presence:update", { id: account.id, online: false });
+      const tournamentId = tournamentMembership.get(account.id);
+      const tournament = tournaments.get(tournamentId);
+      if (tournament?.status === "searching") leaveTournament(account.id);
     }
     io.emit("presence:count", { count: userSockets.size });
     const index = queue.findIndex((entry) => entry.socketId === socket.id);

@@ -33,6 +33,8 @@ const state = {
   adminUsers: [],
   botAfterAuth: false,
   queueAfterAuth: false,
+  tournamentAfterAuth: false,
+  tournament: null,
   progressNotificationTimer: null,
   timeControl: 600_000
 };
@@ -188,23 +190,6 @@ function renderAdminUsers() {
     row.append(identity, rankField, rankButton, experienceField, experienceButton);
     list.append(row);
   });
-}
-
-function renderHeroBoard() {
-  const board = $("#hero-board");
-  const position = new Chess();
-  board.replaceChildren();
-  position.board().forEach((row, rank) => row.forEach((piece, file) => {
-    const square = document.createElement("div");
-    square.className = `hero-square ${(rank + file) % 2 ? "dark" : "light"}`;
-    if (piece) {
-      const mark = document.createElement("span");
-      mark.className = `piece ${piece.color === "w" ? "white-piece" : "black-piece"}`;
-      mark.textContent = PIECES[piece.color][piece.type];
-      square.append(mark);
-    }
-    board.append(square);
-  }));
 }
 
 function animatePieceMove(sourceSnapshot, destinationPiece) {
@@ -414,7 +399,9 @@ async function startBotGame() {
     state.botAfterAuth = true;
     return setAuthModal(true);
   }
-  if (state.gameId || state.queuedAt) return toast("Finish or leave your current game before starting a bot game.");
+  if (state.gameId || state.queuedAt || ["searching", "playing"].includes(state.tournament?.status)) {
+    return toast("Finish or leave your current game or tournament before starting a bot game.");
+  }
   const button = $("#bot-button");
   button.disabled = true;
   try {
@@ -566,7 +553,8 @@ function updateTimeControl() {
     const active = Number(option.dataset.timeControl) === state.timeControl;
     option.classList.toggle("active", active);
     option.setAttribute("aria-pressed", String(active));
-    option.disabled = !!state.queuedAt || !!state.gameId;
+    option.disabled = !!state.queuedAt || !!state.gameId ||
+      ["searching", "playing"].includes(state.tournament?.status);
   });
   const minutes = state.timeControl / 60_000;
   $("#selected-time-summary").textContent = minutes === 3 ? "3-minute blitz" : "10-minute rapid";
@@ -575,6 +563,130 @@ function updateTimeControl() {
     $("#your-clock").textContent = clock;
     $("#opponent-clock").textContent = clock;
   }
+}
+
+function renderTournament(tournament) {
+  const menu = $("#tournament-menu");
+  if (!tournament) {
+    state.tournament = null;
+    menu.classList.add("hidden");
+    $("#tournament-button").textContent = "Chess tournament · 16 players";
+    $("#tournament-button").disabled = !!state.gameId || !!state.queuedAt;
+    $("#match-button").disabled = !!state.gameId || !!state.queuedAt;
+    $("#match-button").innerHTML = state.gameId
+      ? state.mode === "bot" ? "Bot game in progress" : "Game in progress"
+      : 'Find online player <span class="button-arrow">↗</span>';
+    $("#bot-button").disabled = !!state.gameId || !!state.queuedAt;
+    $("#bot-button").textContent = state.gameId ? "Bot game in progress" : "Play vs bot";
+    $("#tournament-leave").textContent = "Leave search";
+    $("#tournament-leave").disabled = false;
+    $("#tournament-leave").classList.remove("hidden");
+    updateTimeControl();
+    return;
+  }
+  const firstView = !state.tournament;
+  state.tournament = tournament;
+  menu.classList.remove("hidden");
+  const active = ["searching", "playing"].includes(tournament.status);
+  const controlLabel = tournament.timeControl === 180_000 ? "3+0 Blitz" : "10+0 Rapid";
+  const round = tournament.rounds[tournament.currentRound];
+  const roundLabel = round?.title || "Round of 16";
+  $("#tournament-status").textContent = tournament.status === "searching"
+    ? "SEARCHING"
+    : tournament.status === "playing" ? "IN PROGRESS" : "COMPLETE";
+  $("#tournament-player-count").textContent = `${tournament.playerCount} / ${tournament.maxPlayers}`;
+  $("#tournament-round-label").textContent = tournament.status === "searching" ? "ROUND OF 16" : roundLabel.toUpperCase();
+  $("#tournament-summary").textContent = tournament.status === "searching"
+    ? `Filling a 16-player bracket · ${controlLabel}.`
+    : tournament.status === "playing"
+      ? `${roundLabel} · ${controlLabel}${tournament.rounds[tournament.currentRound]?.some((match) => match.status === "tiebreak") ? " · 3+0 draw rematch" : ""}.`
+      : tournament.championId
+        ? `${tournament.entrants.find((entrant) => entrant?.id === tournament.championId)?.username || "Winner"} won the tournament.`
+        : "This tournament has ended.";
+  $("#tournament-leave").classList.toggle("hidden", tournament.status !== "searching");
+  $("#tournament-leave").disabled = false;
+  $("#tournament-button").disabled = tournament.status === "playing";
+  $("#tournament-button").textContent = tournament.status === "searching"
+    ? "Cancel tournament search"
+    : tournament.status === "playing"
+      ? "Tournament in progress"
+      : "Join another tournament";
+  const tournamentActive = tournament.status === "searching" || tournament.status === "playing";
+  $("#match-button").disabled = tournamentActive || !!state.gameId || !!state.queuedAt;
+  $("#bot-button").disabled = tournamentActive || !!state.gameId || !!state.queuedAt;
+  if (tournamentActive) {
+    $("#match-button").textContent = "Tournament in progress";
+    $("#bot-button").textContent = "Tournament in progress";
+  } else {
+    $("#match-button").innerHTML = 'Find online player <span class="button-arrow">↗</span>';
+    $("#bot-button").textContent = "Play vs bot";
+  }
+
+  const entrants = $("#tournament-entrants");
+  entrants.replaceChildren();
+  tournament.entrants.forEach((entrant, index) => {
+    const row = document.createElement("div");
+    row.className = `tournament-entrant${entrant ? "" : " searching"}`;
+    const seed = document.createElement("span");
+    seed.className = "tournament-entrant-index";
+    seed.textContent = String(index + 1).padStart(2, "0");
+    const username = document.createElement("span");
+    username.className = "tournament-entrant-name";
+    username.textContent = entrant?.username || "Searching for player";
+    row.append(seed, username);
+    if (entrant) {
+      const rank = document.createElement("span");
+      rank.className = "tournament-entrant-rank";
+      rank.textContent = `Rank ${entrant.rank}`;
+      row.append(rank);
+    }
+    entrants.append(row);
+  });
+
+  const rounds = $("#tournament-rounds");
+  rounds.replaceChildren();
+  tournament.rounds.forEach((roundData, roundIndex) => {
+    const column = document.createElement("section");
+    column.className = "tournament-round";
+    const title = document.createElement("h4");
+    title.className = "tournament-round-title";
+    title.textContent = roundData.title.toUpperCase();
+    column.append(title);
+    roundData.matches.forEach((match, matchIndex) => {
+      const card = document.createElement("div");
+      card.className = `tournament-match${match.status === "playing" ? " live" : ""}${match.status === "tiebreak" ? " tiebreak" : ""}`;
+      match.players.forEach((player) => {
+        const row = document.createElement("div");
+        const isSearching = !player && roundIndex === 0;
+        row.className = `tournament-match-player${isSearching ? " searching" : ""}${player && player.id === match.winnerId ? " winner" : ""}`;
+        const name = document.createElement("span");
+        name.textContent = player?.username || (isSearching ? "Searching for player" : "Awaiting winner");
+        row.append(name);
+        if (player) {
+          const rank = document.createElement("small");
+          rank.textContent = `R${player.rank}`;
+          row.append(rank);
+        }
+        card.append(row);
+      });
+      const status = document.createElement("span");
+      status.className = "tournament-match-status";
+      status.textContent = match.status === "playing"
+        ? "IN PROGRESS"
+        : match.status === "tiebreak"
+          ? `3+0 TIEBREAK ${match.tiebreaks}`
+          : match.status === "completed"
+            ? "COMPLETE"
+            : tournament.status === "searching" && roundIndex === 0
+              ? "SEARCHING"
+              : `MATCH ${matchIndex + 1} · WAITING`;
+      card.append(status);
+      column.append(card);
+    });
+    rounds.append(column);
+  });
+  updateTimeControl();
+  if (firstView) menu.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function setGameStatus(message, active = false) {
@@ -613,26 +725,33 @@ function renderMoves() {
 function setMatchmaking(queued) {
   const button = $("#match-button");
   const botButton = $("#bot-button");
-  button.disabled = !!state.gameId;
+  const tournamentActive = ["searching", "playing"].includes(state.tournament?.status);
+  button.disabled = !!state.gameId || tournamentActive;
   button.innerHTML = queued
     ? '<span>×</span> Cancel search'
-    : state.gameId
+    : tournamentActive
+      ? "Tournament in progress"
+      : state.gameId
       ? state.mode === "bot" ? "Bot game in progress" : "Game in progress"
       : 'Find online player <span class="button-arrow">↗</span>';
-  botButton.disabled = queued || !!state.gameId;
-  if (!queued && !state.gameId) {
+  botButton.disabled = queued || !!state.gameId || tournamentActive;
+  if (!queued && !state.gameId && !tournamentActive) {
     $("#match-title").textContent = "Choose your opponent.";
-    $("#match-description").textContent = "Match online or practice against a bot. Bot rank and EXP are tracked separately.";
+    $("#match-description").textContent = "Find ranked players, join a 16-player tournament, or practice against a bot.";
     const meta = document.querySelectorAll(".match-meta span");
     meta[1].textContent = "Rank-based matchmaking";
     meta[2].textContent = "Worldwide player pool";
   } else {
     $("#match-title").textContent = queued
       ? "Searching for a player."
-      : state.mode === "bot" ? "Playing Chess Bot." : "Game in progress.";
+      : tournamentActive
+        ? state.tournament?.status === "searching" ? "Filling a tournament." : "Tournament in progress."
+        : state.mode === "bot" ? "Playing Chess Bot." : "Game in progress.";
     $("#match-description").textContent = queued
       ? "Looking for a player in your rank…"
-      : state.mode === "bot" ? `Bot Rank ${state.account?.botRank.level || 1} · Separate bot progression` : "Finish your current game before matchmaking.";
+      : tournamentActive
+        ? "Your bracket and match updates are shown above."
+        : state.mode === "bot" ? `Bot Rank ${state.account?.botRank.level || 1} · Separate bot progression` : "Finish your current game before matchmaking.";
   }
   if (queued) {
     state.queuedAt = Date.now();
@@ -686,6 +805,12 @@ function setUpSocket() {
   state.socket.on("presence:count", ({ count }) => {
     $("#online-count").textContent = Number(count).toLocaleString();
   });
+  state.socket.on("tournament:state", (tournament) => renderTournament(tournament));
+  state.socket.on("tournament:left", () => renderTournament(null));
+  state.socket.on("tournament:error", ({ error }) => {
+    $("#tournament-leave").disabled = false;
+    toast(error);
+  });
   state.socket.on("challenge:incoming", ({ challengeId, challenger, timeControl }) => {
     state.activeChallenge = { id: challengeId, incoming: true };
     renderFriends();
@@ -724,7 +849,7 @@ function setUpSocket() {
     state.queueTimer = null;
     state.queuedAt = null;
     state.gameId = match.gameId;
-    state.mode = "online";
+    state.mode = match.tournamentId ? "tournament" : "online";
     state.progressMode = "online";
     $("#bot-button").disabled = true;
     $("#bot-button").textContent = "Play vs bot";
@@ -759,7 +884,7 @@ function setUpSocket() {
   });
   state.socket.on("game:resume", (gameState) => {
     state.gameId = gameState.gameId;
-    state.mode = "online";
+    state.mode = gameState.tournamentId ? "tournament" : "online";
     state.progressMode = "online";
     state.color = gameState.color;
     state.timeControl = gameState.timeControl;
@@ -831,16 +956,19 @@ function setUpSocket() {
     $("#match-description").textContent = result.progressionBlocked
       ? `${result.reason} · ${experienceLabel} · ${result.progressionBlocked}`
       : `${result.reason} · ${experienceLabel}`;
-    $("#match-button").disabled = false;
-    $("#match-button").innerHTML = '<span class="play-icon">↻</span> Find another match <span class="button-arrow">↗</span>';
     $("#resign-button").disabled = true;
     $("#board-hint").textContent = headline;
     setGameStatus(`${result.result} · ${result.reason.toUpperCase()}`);
     const rankUp = previousRank !== undefined && updatedAccount.rank.level > previousRank;
     toast(`${headline} ${experienceLabel}${rankUp ? ` · Rank ${updatedAccount.rank.level}` : ""}`);
     state.gameId = null;
-    $("#bot-button").disabled = false;
-    $("#bot-button").textContent = "Play vs bot";
+    const tournamentActive = ["searching", "playing"].includes(state.tournament?.status);
+    $("#match-button").disabled = tournamentActive;
+    $("#match-button").innerHTML = tournamentActive
+      ? "Tournament in progress"
+      : '<span class="play-icon">↻</span> Find another match <span class="button-arrow">↗</span>';
+    $("#bot-button").disabled = tournamentActive;
+    $("#bot-button").textContent = tournamentActive ? "Tournament in progress" : "Play vs bot";
     renderFriends();
     const meta = document.querySelectorAll(".match-meta span");
     meta[1].textContent = "Rank-based matchmaking";
@@ -1041,7 +1169,9 @@ function signOut() {
   state.activeChallenge = null;
   state.botAfterAuth = false;
   state.queueAfterAuth = false;
+  state.tournamentAfterAuth = false;
   state.gameId = null;
+  renderTournament(null);
   localStorage.removeItem("chessonline-token");
   $("#account-modal-backdrop").classList.add("hidden");
   $("#challenge-modal-backdrop").classList.add("hidden");
@@ -1115,7 +1245,10 @@ async function authenticate(event) {
     toast(submittedEmail && state.authMode === "register"
       ? `Welcome, ${state.account.username}. Check your email to verify account recovery.`
       : `Welcome${state.authMode === "register" ? " to ChessOnline" : " back"}, ${state.account.username}.`);
-    if (state.botAfterAuth) {
+    if (state.tournamentAfterAuth) {
+      state.tournamentAfterAuth = false;
+      startTournamentQueue();
+    } else if (state.botAfterAuth) {
       state.botAfterAuth = false;
       startBotGame();
     } else if (state.queueAfterAuth) {
@@ -1154,7 +1287,9 @@ function startQueue() {
     state.queueAfterAuth = true;
     return setAuthModal(true);
   }
-  if (state.gameId) return toast("Finish your current game before matchmaking again.");
+  if (state.gameId || ["searching", "playing"].includes(state.tournament?.status)) {
+    return toast("Finish or leave your current game or tournament before matchmaking again.");
+  }
   state.mode = "online";
   state.progressMode = "online";
   updatePlayerBars();
@@ -1168,6 +1303,32 @@ function startQueue() {
       if (state.queuedAt) state.socket.emit("match:join", { timeControl: state.timeControl });
     });
   } else setUpSocket();
+}
+
+function startTournamentQueue() {
+  if (!state.account) {
+    state.tournamentAfterAuth = true;
+    return setAuthModal(true);
+  }
+  if (state.gameId || state.queuedAt) {
+    return toast("Finish or leave your current game before joining a tournament.");
+  }
+  if (state.tournament?.status === "searching") {
+    $("#tournament-leave").disabled = true;
+    $("#tournament-leave").textContent = "Leaving…";
+    state.socket?.emit("tournament:leave");
+    return;
+  }
+  if (state.tournament?.status === "playing") {
+    return toast("Your tournament is already in progress.");
+  }
+  const join = () => state.socket?.emit("tournament:join", { timeControl: state.timeControl });
+  if (state.socket?.connected) join();
+  else if (state.socket) state.socket.once("connect", join);
+  else {
+    setUpSocket();
+    state.socket.once("connect", join);
+  }
 }
 
 function showAuthMode(mode) {
@@ -1222,10 +1383,15 @@ $("#challenge-accept").addEventListener("click", () => {
   $("#challenge-modal-backdrop").classList.add("hidden");
   toast("Starting your friend match…");
 });
-$("#play-button").addEventListener("click", () => { $("#play-area").scrollIntoView({ behavior: "smooth" }); startQueue(); });
 $("#match-button").addEventListener("click", () => {
   if (state.queuedAt) { state.socket?.emit("match:leave"); setMatchmaking(false); }
   else startQueue();
+});
+$("#tournament-button").addEventListener("click", startTournamentQueue);
+$("#tournament-leave").addEventListener("click", () => {
+  $("#tournament-leave").disabled = true;
+  $("#tournament-leave").textContent = "Leaving…";
+  state.socket?.emit("tournament:leave");
 });
 document.querySelectorAll(".time-option").forEach((option) => option.addEventListener("click", () => {
   state.timeControl = Number(option.dataset.timeControl);
@@ -1400,7 +1566,6 @@ window.addEventListener("keydown", (event) => {
   }
 });
 
-renderHeroBoard();
 showAuthMode("register");
 renderFriends();
 updatePlayerBars();

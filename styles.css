@@ -32,7 +32,7 @@ a { color: inherit; text-decoration: none; }
 .brand-light { color: #b1b1b1; font-weight: 500; }
 .brand-swoosh { position: absolute; left: 2px; right: 0; bottom: 0; height: 5px; border-bottom: 2px solid var(--green); border-radius: 0 0 60% 35%; transform: rotate(-3deg); }
 .header-right { display: flex; align-items: center; gap: 18px; }
-.live-pill, .eyebrow, .hero-footnote, .board-caption, .board-coordinates, .section-kicker, .moves-header, .game-status, footer > span, .control-label { font-family: "IBM Plex Mono", monospace; letter-spacing: .06em; }
+.live-pill, .eyebrow, .section-kicker, .moves-header, .game-status, footer > span, .control-label { font-family: "IBM Plex Mono", monospace; letter-spacing: .06em; }
 .live-pill { display: flex; align-items: center; gap: 8px; color: #bcbcbc; font-size: 9px; }
 .live-pill > span:nth-child(2) { color: var(--text); font-size: 11px; }
 .profile-rank { width: 230px; display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
@@ -59,27 +59,16 @@ a { color: inherit; text-decoration: none; }
 .button-arrow { margin-left: 6px; font-size: 16px; font-weight: 500; }
 .avatar-button { width: 36px; height: 36px; border: 1px solid #464646; border-radius: 50%; background: #1c1c1c; color: var(--green); cursor: pointer; font-weight: 800; }
 
-.hero { position: relative; display: grid; grid-template-columns: 1fr 1fr; min-height: 535px; padding: 60px 10% 62px 12%; align-items: center; border-bottom: 1px solid var(--line); background: #050505; }
 .eyebrow { display: flex; align-items: center; gap: 9px; color: var(--green); font-size: 9px; }
 .eyebrow-rule { width: 19px; height: 1px; display: inline-block; background: var(--green); }
-.hero h1, .auth-modal h2 { margin: 18px 0 13px; font: 800 clamp(44px, 5vw, 65px)/1.04 "Manrope", sans-serif; letter-spacing: -2.8px; }
+.auth-modal h2 { margin: 18px 0 13px; font: 800 clamp(44px, 5vw, 65px)/1.04 "Manrope", sans-serif; letter-spacing: -2.8px; }
 .headline-accent { color: var(--green); }
-.hero-copy > p { max-width: 410px; margin: 0; color: #aaa; font-size: 13px; line-height: 1.8; }
-.hero-actions { display: flex; align-items: center; gap: 10px; margin-top: 24px; }
-.hero-footnote { margin-top: 25px; color: #959595; font-size: 9px; }
-.footnote-icon { margin-right: 7px; color: var(--green); font-size: 13px; }
-.board-scene { justify-self: end; width: min(390px, 100%); padding: 16px 10px 20px; }
-.board-caption { display: flex; align-items: center; gap: 8px; margin: 0 0 11px 2px; color: #bcbcbc; font-size: 8px; }
-.caption-dot { width: 6px; height: 6px; }
-.chessboard, .live-board { display: grid; grid-template-columns: repeat(8, 1fr); overflow: hidden; border: 6px solid #222; border-radius: 4px; }
-.hero-square { aspect-ratio: 1; display: grid; place-items: center; }
+.live-board { display: grid; grid-template-columns: repeat(8, 1fr); overflow: hidden; border: 6px solid #222; border-radius: 4px; }
 .light { background: var(--board-light); }
 .dark { background: var(--board-dark); }
 .piece { line-height: 1; user-select: none; }
-.hero-square .piece { font-size: clamp(24px, 3.2vw, 42px); }
 .white-piece { color: #fffdf2; text-shadow: 0 2px 3px #162018a8, 1px 0 #182018, -1px 0 #182018; }
 .black-piece { color: #20271f; text-shadow: 0 1px 1px #fff3; }
-.board-coordinates { margin-top: 11px; color: #878787; text-align: center; font-size: 8px; }
 
 .play-area { padding: 55px 9% 67px; scroll-margin-top: 15px; }
 .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 18px; margin-bottom: 19px; }
@@ -144,8 +133,36 @@ a { color: inherit; text-decoration: none; }
 .match-card h3 { margin: 12px 0 5px; font-size: 18px; font-weight: 800; }
 .match-card > p { min-height: 35px; margin: 0; color: #aaa; font-size: 11px; line-height: 1.6; }
 .match-button { width: 100%; margin-top: 14px; }
+.tournament-button { margin-top: 8px; }
 .bot-button { margin-top: 8px; }
 .match-meta { display: grid; gap: 8px; margin-top: 15px; padding-top: 13px; border-top: 1px solid var(--line); color: #aaa; font-size: 10px; }
+.tournament-menu { display: grid; grid-template-columns: minmax(220px, .7fr) minmax(0, 1.8fr); gap: 16px; margin-bottom: 18px; padding: 18px; border: 1px solid var(--line); border-radius: 8px; background: linear-gradient(135deg, #12150f, #0d0d0d 55%); animation: rise-in .25s ease both; }
+.tournament-heading { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.tournament-heading h3 { margin: 5px 0 3px; font-size: 20px; font-weight: 800; }
+.tournament-heading p { margin: 0; color: #999; font-size: 11px; }
+.tournament-heading-actions { display: flex; align-items: center; gap: 12px; }
+.tournament-status { color: var(--green); font: 9px "IBM Plex Mono", monospace; letter-spacing: .08em; }
+.tournament-list-heading { display: flex; justify-content: space-between; align-items: center; min-height: 25px; margin-bottom: 8px; color: #999; font: 9px "IBM Plex Mono", monospace; }
+.tournament-list-heading strong { color: var(--green); font-weight: 500; }
+.tournament-entrants { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.tournament-entrant { display: flex; min-width: 0; align-items: center; gap: 8px; min-height: 36px; padding: 5px 8px; border: 1px solid #252525; border-radius: 5px; background: #111; }
+.tournament-entrant-index { width: 18px; flex: 0 0 auto; color: #737373; font: 8px "IBM Plex Mono", monospace; }
+.tournament-entrant-name { overflow: hidden; flex: 1; color: #ddd; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.tournament-entrant-rank { flex: 0 0 auto; color: #c4b0ff; font: 8px "IBM Plex Mono", monospace; }
+.tournament-entrant.searching .tournament-entrant-name { color: #777; font-style: italic; }
+.tournament-bracket-wrap { min-width: 0; }
+.tournament-rounds { display: flex; gap: 9px; overflow-x: auto; padding: 1px 0 7px; scrollbar-color: #3a3a3a transparent; }
+.tournament-round { width: 190px; flex: 0 0 190px; }
+.tournament-round-title { margin: 0 0 8px; color: #bbb; font: 9px "IBM Plex Mono", monospace; }
+.tournament-match { margin-bottom: 7px; padding: 6px; border: 1px solid #292929; border-radius: 5px; background: #101010; }
+.tournament-match.live { border-color: #526444; }
+.tournament-match.tiebreak { border-color: #836d3c; }
+.tournament-match-player { display: flex; justify-content: space-between; gap: 8px; padding: 4px 3px; color: #ddd; font-size: 9px; }
+.tournament-match-player + .tournament-match-player { border-top: 1px solid #252525; }
+.tournament-match-player.winner { color: var(--green); }
+.tournament-match-player.searching { color: #777; font-style: italic; }
+.tournament-match-player small { flex: 0 0 auto; color: #a99bd0; font: 8px "IBM Plex Mono", monospace; }
+.tournament-match-status { display: block; margin-top: 5px; color: #777; font: 7px "IBM Plex Mono", monospace; text-align: right; letter-spacing: .05em; }
 .moves-card { display: flex; flex: 1; min-height: 225px; flex-direction: column; }
 .moves-header { display: flex; justify-content: space-between; padding: 14px 15px; border-bottom: 1px solid var(--line); }
 .moves-header > span:last-child { color: #888; font-size: 8px; }
@@ -269,15 +286,14 @@ button:not(:disabled):active { transform: scale(.98); }
 .match-card, .moves-card, .player-bar, .profile-rank, .friend-row, .admin-user-row { transition: border-color .18s ease, background .18s ease, box-shadow .18s ease, transform .18s ease; }
 .match-card:hover { border-color: #3e4a35; }
 .friend-row:hover, .admin-user-row:hover { background-color: #151815; }
-.hero-copy, .board-scene, .section-heading, .board-column, .game-sidebar, footer { animation: rise-in .45s ease both; }
-.board-scene, .game-sidebar { animation-delay: .06s; }
+.section-heading, .board-column, .game-sidebar, footer { animation: rise-in .45s ease both; }
+.game-sidebar { animation-delay: .06s; }
 
-@media (min-width: 1200px) { .hero { min-height: 570px; } }
 @media (max-width: 900px) {
   .topbar { padding: 0 5%; }
-  .hero { padding: 55px 7%; }
   .play-area { padding: 48px 6% 58px; }
   .game-layout { grid-template-columns: minmax(0, 1fr) minmax(240px, .72fr); gap: 13px; }
+  .tournament-menu { grid-template-columns: minmax(190px, .7fr) minmax(0, 1.8fr); }
   .player-bar { min-height: 94px; gap: 9px; padding: 9px; }
   .player-rank-icon { width: 58px; height: 58px; }
   .player-avatar { width: 38px; height: 38px; }
@@ -297,14 +313,13 @@ button:not(:disabled):active { transform: scale(.98); }
   .admin-user-identity { grid-column: 1 / -1; }
   .admin-user-row .button { width: 100%; }
   .button-small { min-height: 34px; }
-  .hero { display: flex; flex-direction: column; align-items: flex-start; gap: 17px; padding: 42px 23px 34px; }
-  .hero h1 { font-size: 48px; letter-spacing: -2.3px; }
-  .hero-copy > p { max-width: 360px; font-size: 12px; }
-  .hero-actions { margin-top: 19px; }
-  .hero-footnote { margin-top: 18px; font-size: 8px; }
-  .board-scene { align-self: center; width: min(340px, calc(100% - 20px)); padding: 10px 4px 17px; }
-  .hero-square .piece { font-size: clamp(23px, 8vw, 35px); }
   .play-area { padding: 40px 15px 46px; }
+  .tournament-menu { grid-template-columns: 1fr; gap: 13px; padding: 13px; }
+  .tournament-heading { align-items: flex-start; }
+  .tournament-heading h3 { font-size: 18px; }
+  .tournament-heading-actions { flex-direction: column; align-items: flex-end; gap: 7px; }
+  .tournament-entrant { min-height: 34px; padding: 4px 6px; }
+  .tournament-round { width: 170px; flex-basis: 170px; }
   .section-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
   .section-heading h2 { font-size: 26px; }
   .time-controls { width: 100%; }
@@ -338,8 +353,6 @@ button:not(:disabled):active { transform: scale(.98); }
   .player-avatar { display: none; }
   .player-rank-icon { width: 48px; height: 48px; }
   .player-clock { font-size: 12px; }
-  .hero-actions { gap: 4px; }
-  .hero-actions .button { padding: 0 12px; font-size: 11px; }
   .auth-modal { padding: 25px 22px 22px; }
   .toast { right: 50%; bottom: max(82px, calc(env(safe-area-inset-bottom) + 74px)); transform: translate(50%, 12px); }
   .toast.visible { transform: translate(50%, 0); }

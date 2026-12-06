@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#000000">
-  <meta name="description" content="Play online chess with ranked matchmaking. Challenge friends and earn rank EXP.">
+  <meta name="description" content="Play online chess with ranked matchmaking and 16-player tournaments. Challenge friends and earn rank EXP.">
   <title>ChessOnline</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -34,24 +34,6 @@
     </header>
 
     <main>
-      <section class="hero">
-        <div class="hero-copy">
-          <div class="eyebrow"><span class="eyebrow-rule"></span>CHESS ONLINE</div>
-          <h1>Play chess.<br><span class="headline-accent"></span></h1>
-          <p>Ranked play, matchmaking, challenge friends.</p>
-          <div class="hero-actions">
-            <button class="button button-primary" id="play-button">Start Matchmaking <span class="button-arrow">↗</span></button>
-          </div>
-          <div class="hero-footnote"><span class="footnote-icon">◷</span> RANKED MATCHES · RAPID OR BLITZ</div>
-        </div>
-        <div class="board-scene">
-          <div class="board-glow"></div>
-          <div class="board-caption"><span class="caption-dot"></span> STANDARD STARTING POSITION</div>
-          <div class="chessboard" id="hero-board" aria-label="Chess board illustration"></div>
-          <div class="board-coordinates">RANKED PLAY &nbsp;·&nbsp; FRIENDS &nbsp;·&nbsp; ONLINE</div>
-        </div>
-      </section>
-
       <section class="play-area" id="play-area">
         <div class="section-heading">
           <div><div class="eyebrow"><span class="eyebrow-rule"></span> PLAY ONLINE WITH MATCHMAKING</div><h2>Start a game.</h2></div>
@@ -61,6 +43,27 @@
             <button class="time-option" data-time-control="180000" aria-pressed="false"><span>3 + 0</span><small>Blitz</small></button>
           </div>
         </div>
+        <section class="tournament-menu hidden" id="tournament-menu" aria-live="polite">
+          <div class="tournament-heading">
+            <div>
+              <span class="section-kicker">16-PLAYER KNOCKOUT</span>
+              <h3>Chess tournament</h3>
+              <p id="tournament-summary">Searching for players to fill the bracket.</p>
+            </div>
+            <div class="tournament-heading-actions">
+              <span class="tournament-status" id="tournament-status">SEARCHING</span>
+              <button class="button button-outline button-small" id="tournament-leave" type="button">Leave search</button>
+            </div>
+          </div>
+          <div class="tournament-entrants-wrap">
+            <div class="tournament-list-heading"><span class="section-kicker">PLAYERS</span><strong id="tournament-player-count">0 / 16</strong></div>
+            <div class="tournament-entrants" id="tournament-entrants"></div>
+          </div>
+          <div class="tournament-bracket-wrap">
+            <div class="tournament-list-heading"><span class="section-kicker">BRACKET</span><span id="tournament-round-label">ROUND OF 16</span></div>
+            <div class="tournament-rounds" id="tournament-rounds"></div>
+          </div>
+        </section>
         <div class="game-layout">
           <div class="board-column">
             <div class="player-bar opponent-bar">
@@ -83,8 +86,9 @@
               <div class="match-card-top"><span class="section-kicker">MATCHMAKING</span><span class="match-pulse"></span></div>
               <div class="match-icon">♞</div>
               <h3 id="match-title">Choose your opponent.</h3>
-              <p id="match-description">Match online or practice against a bot. Bot rank and EXP are tracked separately.</p>
+              <p id="match-description">Find ranked players, join a 16-player tournament, or practice against a bot.</p>
               <button class="button button-primary match-button" id="match-button">Find online player <span class="button-arrow">↗</span></button>
+              <button class="button button-outline match-button tournament-button" id="tournament-button">Chess tournament · 16 players</button>
               <button class="button button-outline match-button bot-button" id="bot-button">Play vs bot</button>
               <div class="match-meta"><span id="selected-time-summary">10-minute rapid</span><span>Rank-based matchmaking</span><span>Worldwide player pool</span></div>
             </div>
