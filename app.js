@@ -35,6 +35,7 @@ const state = {
   queueAfterAuth: false,
   tournamentAfterAuth: false,
   tournament: null,
+  tournamentJoinPending: false,
   progressNotificationTimer: null,
   timeControl: 600_000
 };
@@ -565,17 +566,52 @@ function updateTimeControl() {
   }
 }
 
-function renderTournament(tournament) {
+function emptyTournamentLobby() {
+  const titles = ["Round of 16", "Quarterfinals", "Semifinals", "Final"];
+  return {
+    id: null,
+    status: "searching",
+    timeControl: state.timeControl,
+    playerCount: 0,
+    maxPlayers: 16,
+    currentRound: 0,
+    championId: null,
+    entrants: Array(16).fill(null),
+    rounds: titles.map((title, index) => ({
+      title,
+      matches: Array.from({ length: 16 / (2 ** (index + 1)) }, () => ({
+        players: [null, null],
+        status: index === 0 ? "searching" : "waiting",
+        winnerId: null,
+        tiebreaks: 0
+      }))
+    }))
+  };
+}
+
+function showTournamentPage(open) {
+  $("#tournament-page").classList.toggle("hidden", !open);
+  $("#play-area").classList.toggle("hidden", open);
+  $("#tournament-return").textContent = state.gameId ? "Return to game" : "Back to play";
+  if (open) $("#tournament-page").scrollIntoView({ behavior: "smooth", block: "start" });
+  else $("#play-area").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function renderTournament(tournament, preview = null) {
   const menu = $("#tournament-menu");
   if (!tournament) {
     state.tournament = null;
+    state.tournamentJoinPending = false;
     menu.classList.add("hidden");
+    showTournamentPage(false);
     $("#tournament-button").textContent = "Chess tournament · 16 players";
     $("#tournament-button").disabled = !!state.gameId || !!state.queuedAt;
-    $("#match-button").disabled = !!state.gameId || !!state.queuedAt;
-    $("#match-button").innerHTML = state.gameId
-      ? state.mode === "bot" ? "Bot game in progress" : "Game in progress"
-      : 'Find online player <span class="button-arrow">↗</span>';
+    $("#match-button").disabled = !!state.gameId;
+    $("#match-button").innerHTML = state.queuedAt
+      ? '<span>×</span> Cancel search'
+      : state.gameId
+        ? state.mode === "bot" ? "Bot game in progress" : "Game in progress"
+        : 'Find online player <span class="button-arrow">↗</span>';
     $("#bot-button").disabled = !!state.gameId || !!state.queuedAt;
     $("#bot-button").textContent = state.gameId ? "Bot game in progress" : "Play vs bot";
     $("#tournament-leave").textContent = "Leave search";
@@ -585,33 +621,34 @@ function renderTournament(tournament) {
     return;
   }
   const firstView = !state.tournament;
-  state.tournament = tournament;
+  state.tournament = preview ? null : tournament;
+  if (!preview) state.tournamentJoinPending = false;
   menu.classList.remove("hidden");
-  const active = ["searching", "playing"].includes(tournament.status);
+  if (firstView && !state.gameId) showTournamentPage(true);
   const controlLabel = tournament.timeControl === 180_000 ? "3+0 Blitz" : "10+0 Rapid";
   const round = tournament.rounds[tournament.currentRound];
   const roundLabel = round?.title || "Round of 16";
-  $("#tournament-status").textContent = tournament.status === "searching"
+  $("#tournament-status").textContent = preview?.statusLabel || (tournament.status === "searching"
     ? "SEARCHING"
-    : tournament.status === "playing" ? "IN PROGRESS" : "COMPLETE";
+    : tournament.status === "playing" ? "IN PROGRESS" : "COMPLETE");
   $("#tournament-player-count").textContent = `${tournament.playerCount} / ${tournament.maxPlayers}`;
   $("#tournament-round-label").textContent = tournament.status === "searching" ? "ROUND OF 16" : roundLabel.toUpperCase();
-  $("#tournament-summary").textContent = tournament.status === "searching"
+  $("#tournament-summary").textContent = preview?.message || (tournament.status === "searching"
     ? `Filling a 16-player bracket · ${controlLabel}.`
     : tournament.status === "playing"
       ? `${roundLabel} · ${controlLabel}${tournament.rounds[tournament.currentRound]?.some((match) => match.status === "tiebreak") ? " · 3+0 draw rematch" : ""}.`
       : tournament.championId
         ? `${tournament.entrants.find((entrant) => entrant?.id === tournament.championId)?.username || "Winner"} won the tournament.`
-        : "This tournament has ended.";
-  $("#tournament-leave").classList.toggle("hidden", tournament.status !== "searching");
+        : "This tournament has ended.");
+  $("#tournament-leave").classList.toggle("hidden", preview || tournament.status !== "searching");
   $("#tournament-leave").disabled = false;
-  $("#tournament-button").disabled = tournament.status === "playing";
-  $("#tournament-button").textContent = tournament.status === "searching"
-    ? "Cancel tournament search"
+  $("#tournament-button").disabled = Boolean(preview?.buttonDisabled);
+  $("#tournament-button").textContent = preview?.buttonLabel || (tournament.status === "searching"
+    ? "Open tournament bracket"
     : tournament.status === "playing"
-      ? "Tournament in progress"
-      : "Join another tournament";
-  const tournamentActive = tournament.status === "searching" || tournament.status === "playing";
+      ? "View tournament bracket"
+      : "Join another tournament");
+  const tournamentActive = !preview && (tournament.status === "searching" || tournament.status === "playing");
   $("#match-button").disabled = tournamentActive || !!state.gameId || !!state.queuedAt;
   $("#bot-button").disabled = tournamentActive || !!state.gameId || !!state.queuedAt;
   if (tournamentActive) {
@@ -633,12 +670,19 @@ function renderTournament(tournament) {
     const username = document.createElement("span");
     username.className = "tournament-entrant-name";
     username.textContent = entrant?.username || "Searching for player";
-    row.append(seed, username);
     if (entrant) {
+      row.classList.add(entrant.status);
+      const icon = document.createElement("img");
+      icon.className = "tournament-rank-icon";
+      icon.src = new URL(entrant.rankImage, API_URL).href;
+      icon.alt = `${entrant.rankName} emblem`;
+      row.append(seed, icon, username);
       const rank = document.createElement("span");
       rank.className = "tournament-entrant-rank";
-      rank.textContent = `Rank ${entrant.rank}`;
+      rank.textContent = entrant.rankName;
       row.append(rank);
+    } else {
+      row.append(seed, username);
     }
     entrants.append(row);
   });
@@ -659,12 +703,23 @@ function renderTournament(tournament) {
         const row = document.createElement("div");
         const isSearching = !player && roundIndex === 0;
         row.className = `tournament-match-player${isSearching ? " searching" : ""}${player && player.id === match.winnerId ? " winner" : ""}`;
+        if (player) {
+          const icon = document.createElement("img");
+          icon.className = "tournament-match-rank-icon";
+          icon.src = new URL(player.rankImage, API_URL).href;
+          icon.alt = `${player.rankName} emblem`;
+          row.append(icon);
+        } else {
+          const placeholder = document.createElement("span");
+          placeholder.className = "tournament-match-emblem-placeholder";
+          row.append(placeholder);
+        }
         const name = document.createElement("span");
         name.textContent = player?.username || (isSearching ? "Searching for player" : "Awaiting winner");
         row.append(name);
         if (player) {
           const rank = document.createElement("small");
-          rank.textContent = `R${player.rank}`;
+          rank.textContent = player.rankName;
           row.append(rank);
         }
         card.append(row);
@@ -686,7 +741,7 @@ function renderTournament(tournament) {
     rounds.append(column);
   });
   updateTimeControl();
-  if (firstView) menu.scrollIntoView({ behavior: "smooth", block: "start" });
+  $("#tournament-return").textContent = state.gameId ? "Return to game" : "Back to play";
 }
 
 function setGameStatus(message, active = false) {
@@ -800,15 +855,35 @@ function setUpSocket() {
   });
   state.socket.on("connect_error", (error) => {
     setMatchmaking(false);
+    if (state.tournamentJoinPending) {
+      state.tournamentJoinPending = false;
+      renderTournament(emptyTournamentLobby(), {
+        statusLabel: "OFFLINE",
+        message: "Could not connect. Select Try again when the game server is available.",
+        buttonLabel: "Try again"
+      });
+    }
     toast(error.message || "Could not connect to the game server.");
+  });
+  state.socket.on("connect", () => {
+    if (!state.tournamentJoinPending) return;
+    state.socket.emit("tournament:join", { timeControl: state.timeControl });
   });
   state.socket.on("presence:count", ({ count }) => {
     $("#online-count").textContent = Number(count).toLocaleString();
   });
   state.socket.on("tournament:state", (tournament) => renderTournament(tournament));
-  state.socket.on("tournament:left", () => renderTournament(null));
+  state.socket.on("tournament:left", () => {
+    state.tournamentJoinPending = false;
+    renderTournament(null);
+  });
   state.socket.on("tournament:error", ({ error }) => {
-    $("#tournament-leave").disabled = false;
+    state.tournamentJoinPending = false;
+    renderTournament(emptyTournamentLobby(), {
+      statusLabel: "ERROR",
+      message: error,
+      buttonLabel: "Try again"
+    });
     toast(error);
   });
   state.socket.on("challenge:incoming", ({ challengeId, challenger, timeControl }) => {
@@ -850,6 +925,7 @@ function setUpSocket() {
     state.queuedAt = null;
     state.gameId = match.gameId;
     state.mode = match.tournamentId ? "tournament" : "online";
+    if (match.tournamentId) showTournamentPage(false);
     state.progressMode = "online";
     $("#bot-button").disabled = true;
     $("#bot-button").textContent = "Play vs bot";
@@ -885,6 +961,7 @@ function setUpSocket() {
   state.socket.on("game:resume", (gameState) => {
     state.gameId = gameState.gameId;
     state.mode = gameState.tournamentId ? "tournament" : "online";
+    if (gameState.tournamentId) showTournamentPage(false);
     state.progressMode = "online";
     state.color = gameState.color;
     state.timeControl = gameState.timeControl;
@@ -962,6 +1039,7 @@ function setUpSocket() {
     const rankUp = previousRank !== undefined && updatedAccount.rank.level > previousRank;
     toast(`${headline} ${experienceLabel}${rankUp ? ` · Rank ${updatedAccount.rank.level}` : ""}`);
     state.gameId = null;
+    if (result.tournamentId) showTournamentPage(true);
     const tournamentActive = ["searching", "playing"].includes(state.tournament?.status);
     $("#match-button").disabled = tournamentActive;
     $("#match-button").innerHTML = tournamentActive
@@ -1308,27 +1386,30 @@ function startQueue() {
 function startTournamentQueue() {
   if (!state.account) {
     state.tournamentAfterAuth = true;
+    renderTournament(emptyTournamentLobby(), {
+      statusLabel: "SIGN IN",
+      message: "Sign in to search for a place in this 16-player bracket.",
+      buttonLabel: "Sign in to join"
+    });
     return setAuthModal(true);
   }
   if (state.gameId || state.queuedAt) {
     return toast("Finish or leave your current game before joining a tournament.");
   }
-  if (state.tournament?.status === "searching") {
-    $("#tournament-leave").disabled = true;
-    $("#tournament-leave").textContent = "Leaving…";
-    state.socket?.emit("tournament:leave");
+  if (state.tournamentJoinPending) return toast("Connecting to tournament matchmaking…");
+  if (["searching", "playing"].includes(state.tournament?.status)) {
+    showTournamentPage(true);
     return;
   }
-  if (state.tournament?.status === "playing") {
-    return toast("Your tournament is already in progress.");
-  }
-  const join = () => state.socket?.emit("tournament:join", { timeControl: state.timeControl });
-  if (state.socket?.connected) join();
-  else if (state.socket) state.socket.once("connect", join);
-  else {
-    setUpSocket();
-    state.socket.once("connect", join);
-  }
+  state.tournamentJoinPending = true;
+  const connected = Boolean(state.socket?.connected);
+  renderTournament(emptyTournamentLobby(), {
+    statusLabel: connected ? "SEARCHING" : "CONNECTING",
+    message: connected ? "Connecting to an open tournament bracket…" : "Connecting to tournament matchmaking…",
+    buttonLabel: connected ? "Searching…" : "Connecting…"
+  });
+  if (!state.socket) setUpSocket();
+  if (state.socket.connected) state.socket.emit("tournament:join", { timeControl: state.timeControl });
 }
 
 function showAuthMode(mode) {
@@ -1388,6 +1469,7 @@ $("#match-button").addEventListener("click", () => {
   else startQueue();
 });
 $("#tournament-button").addEventListener("click", startTournamentQueue);
+$("#tournament-return").addEventListener("click", () => showTournamentPage(false));
 $("#tournament-leave").addEventListener("click", () => {
   $("#tournament-leave").disabled = true;
   $("#tournament-leave").textContent = "Leaving…";

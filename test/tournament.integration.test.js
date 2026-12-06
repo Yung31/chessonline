@@ -121,6 +121,8 @@ test("16-player tournaments fill brackets, rematch draws, and advance winners", 
     players[0].socket.emit("tournament:join", { timeControl: 180_000 });
     const firstSearchState = await firstSearch;
     assert.equal(firstSearchState.entrants[1], null);
+    assert.equal(firstSearchState.entrants[0].rankName, "Rank 1");
+    assert.match(firstSearchState.entrants[0].rankImage, /^\/ranks\/MCC_-_Rank_1\.webp$/);
     const leftSearch = once(players[0].socket, "tournament:left");
     players[0].socket.emit("tournament:leave");
     await leftSearch;

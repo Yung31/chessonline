@@ -43,27 +43,6 @@
             <button class="time-option" data-time-control="180000" aria-pressed="false"><span>3 + 0</span><small>Blitz</small></button>
           </div>
         </div>
-        <section class="tournament-menu hidden" id="tournament-menu" aria-live="polite">
-          <div class="tournament-heading">
-            <div>
-              <span class="section-kicker">16-PLAYER KNOCKOUT</span>
-              <h3>Chess tournament</h3>
-              <p id="tournament-summary">Searching for players to fill the bracket.</p>
-            </div>
-            <div class="tournament-heading-actions">
-              <span class="tournament-status" id="tournament-status">SEARCHING</span>
-              <button class="button button-outline button-small" id="tournament-leave" type="button">Leave search</button>
-            </div>
-          </div>
-          <div class="tournament-entrants-wrap">
-            <div class="tournament-list-heading"><span class="section-kicker">PLAYERS</span><strong id="tournament-player-count">0 / 16</strong></div>
-            <div class="tournament-entrants" id="tournament-entrants"></div>
-          </div>
-          <div class="tournament-bracket-wrap">
-            <div class="tournament-list-heading"><span class="section-kicker">BRACKET</span><span id="tournament-round-label">ROUND OF 16</span></div>
-            <div class="tournament-rounds" id="tournament-rounds"></div>
-          </div>
-        </section>
         <div class="game-layout">
           <div class="board-column">
             <div class="player-bar opponent-bar">
@@ -99,6 +78,38 @@
             </div>
           </aside>
         </div>
+      </section>
+
+      <section class="tournament-page hidden" id="tournament-page">
+        <div class="tournament-page-heading">
+          <div>
+            <div class="eyebrow"><span class="eyebrow-rule"></span> LIVE COMPETITION</div>
+            <h2>Chess tournament</h2>
+            <p>Follow your 16-player knockout bracket and current round.</p>
+          </div>
+          <button class="button button-outline button-small" id="tournament-return" type="button">Back to play</button>
+        </div>
+        <section class="tournament-menu" id="tournament-menu" aria-live="polite">
+          <div class="tournament-heading">
+            <div>
+              <span class="section-kicker">16-PLAYER KNOCKOUT</span>
+              <h3>Current bracket</h3>
+              <p id="tournament-summary">Sign in to search for a place in this bracket.</p>
+            </div>
+            <div class="tournament-heading-actions">
+              <span class="tournament-status" id="tournament-status">READY</span>
+              <button class="button button-outline button-small" id="tournament-leave" type="button">Leave search</button>
+            </div>
+          </div>
+          <div class="tournament-entrants-wrap">
+            <div class="tournament-list-heading"><span class="section-kicker">PLAYERS</span><strong id="tournament-player-count">0 / 16</strong></div>
+            <div class="tournament-entrants" id="tournament-entrants"></div>
+          </div>
+          <div class="tournament-bracket-wrap">
+            <div class="tournament-list-heading"><span class="section-kicker">BRACKET</span><span id="tournament-round-label">ROUND OF 16</span></div>
+            <div class="tournament-rounds" id="tournament-rounds"></div>
+          </div>
+        </section>
       </section>
 
     </main>

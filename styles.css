@@ -136,32 +136,42 @@ a { color: inherit; text-decoration: none; }
 .tournament-button { margin-top: 8px; }
 .bot-button { margin-top: 8px; }
 .match-meta { display: grid; gap: 8px; margin-top: 15px; padding-top: 13px; border-top: 1px solid var(--line); color: #aaa; font-size: 10px; }
-.tournament-menu { display: grid; grid-template-columns: minmax(220px, .7fr) minmax(0, 1.8fr); gap: 16px; margin-bottom: 18px; padding: 18px; border: 1px solid var(--line); border-radius: 8px; background: linear-gradient(135deg, #12150f, #0d0d0d 55%); animation: rise-in .25s ease both; }
+.tournament-page { min-height: calc(100vh - 150px); padding: 46px 9% 62px; scroll-margin-top: 15px; }
+.tournament-page-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 20px; }
+.tournament-page-heading h2 { margin: 8px 0 4px; font-size: clamp(26px, 3.5vw, 38px); font-weight: 800; letter-spacing: -1.5px; }
+.tournament-page-heading p { margin: 0; color: #999; font-size: 12px; }
+.tournament-menu { display: grid; grid-template-columns: minmax(260px, .7fr) minmax(0, 1.8fr); gap: 18px; padding: 20px; border: 1px solid var(--line); border-radius: 8px; background: linear-gradient(135deg, #12150f, #0d0d0d 55%); animation: rise-in .25s ease both; }
 .tournament-heading { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
-.tournament-heading h3 { margin: 5px 0 3px; font-size: 20px; font-weight: 800; }
-.tournament-heading p { margin: 0; color: #999; font-size: 11px; }
+.tournament-heading h3 { margin: 5px 0 3px; font-size: 21px; font-weight: 800; }
+.tournament-heading p { margin: 0; color: #b7b7b7; font-size: 12px; }
 .tournament-heading-actions { display: flex; align-items: center; gap: 12px; }
 .tournament-status { color: var(--green); font: 9px "IBM Plex Mono", monospace; letter-spacing: .08em; }
 .tournament-list-heading { display: flex; justify-content: space-between; align-items: center; min-height: 25px; margin-bottom: 8px; color: #999; font: 9px "IBM Plex Mono", monospace; }
 .tournament-list-heading strong { color: var(--green); font-weight: 500; }
-.tournament-entrants { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
-.tournament-entrant { display: flex; min-width: 0; align-items: center; gap: 8px; min-height: 36px; padding: 5px 8px; border: 1px solid #252525; border-radius: 5px; background: #111; }
-.tournament-entrant-index { width: 18px; flex: 0 0 auto; color: #737373; font: 8px "IBM Plex Mono", monospace; }
-.tournament-entrant-name { overflow: hidden; flex: 1; color: #ddd; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
-.tournament-entrant-rank { flex: 0 0 auto; color: #c4b0ff; font: 8px "IBM Plex Mono", monospace; }
+.tournament-entrants { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.tournament-entrant { display: flex; min-width: 0; align-items: center; gap: 9px; min-height: 48px; padding: 6px 9px; border: 1px solid #303030; border-radius: 6px; background: #111; }
+.tournament-entrant.active { border-color: #3a4930; background: linear-gradient(100deg, #171d13, #111); }
+.tournament-entrant.champion { border-color: #8c7442; background: linear-gradient(100deg, #251e11, #111); }
+.tournament-entrant.eliminated { opacity: .62; }
+.tournament-entrant-index { width: 20px; flex: 0 0 auto; color: #8d8d8d; font: 9px "IBM Plex Mono", monospace; }
+.tournament-rank-icon { width: 30px; height: 30px; flex: 0 0 auto; object-fit: contain; filter: drop-shadow(0 1px 5px #b8db7933); }
+.tournament-entrant-name { overflow: hidden; flex: 1; color: #f0f0f0; font-size: 12px; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
+.tournament-entrant-rank { flex: 0 0 auto; padding: 4px 6px; border: 1px solid #4a405e; border-radius: 4px; background: #211c2b; color: #dbcfff; font: 600 9px "IBM Plex Mono", monospace; }
 .tournament-entrant.searching .tournament-entrant-name { color: #777; font-style: italic; }
 .tournament-bracket-wrap { min-width: 0; }
 .tournament-rounds { display: flex; gap: 9px; overflow-x: auto; padding: 1px 0 7px; scrollbar-color: #3a3a3a transparent; }
-.tournament-round { width: 190px; flex: 0 0 190px; }
-.tournament-round-title { margin: 0 0 8px; color: #bbb; font: 9px "IBM Plex Mono", monospace; }
-.tournament-match { margin-bottom: 7px; padding: 6px; border: 1px solid #292929; border-radius: 5px; background: #101010; }
+.tournament-round { width: 220px; flex: 0 0 220px; }
+.tournament-round-title { margin: 0 0 9px; color: #d3d3d3; font: 600 10px "IBM Plex Mono", monospace; }
+.tournament-match { margin-bottom: 8px; padding: 7px; border: 1px solid #303030; border-radius: 6px; background: #101010; }
 .tournament-match.live { border-color: #526444; }
 .tournament-match.tiebreak { border-color: #836d3c; }
-.tournament-match-player { display: flex; justify-content: space-between; gap: 8px; padding: 4px 3px; color: #ddd; font-size: 9px; }
+.tournament-match-player { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 7px; min-height: 34px; padding: 4px 3px; color: #eee; font-size: 11px; font-weight: 800; }
 .tournament-match-player + .tournament-match-player { border-top: 1px solid #252525; }
 .tournament-match-player.winner { color: var(--green); }
 .tournament-match-player.searching { color: #777; font-style: italic; }
-.tournament-match-player small { flex: 0 0 auto; color: #a99bd0; font: 8px "IBM Plex Mono", monospace; }
+.tournament-match-player small { flex: 0 0 auto; color: #d1c2f6; font: 600 8px "IBM Plex Mono", monospace; }
+.tournament-match-rank-icon { width: 26px; height: 26px; object-fit: contain; }
+.tournament-match-emblem-placeholder { width: 26px; height: 26px; }
 .tournament-match-status { display: block; margin-top: 5px; color: #777; font: 7px "IBM Plex Mono", monospace; text-align: right; letter-spacing: .05em; }
 .moves-card { display: flex; flex: 1; min-height: 225px; flex-direction: column; }
 .moves-header { display: flex; justify-content: space-between; padding: 14px 15px; border-bottom: 1px solid var(--line); }
@@ -293,7 +303,8 @@ button:not(:disabled):active { transform: scale(.98); }
   .topbar { padding: 0 5%; }
   .play-area { padding: 48px 6% 58px; }
   .game-layout { grid-template-columns: minmax(0, 1fr) minmax(240px, .72fr); gap: 13px; }
-  .tournament-menu { grid-template-columns: minmax(190px, .7fr) minmax(0, 1.8fr); }
+  .tournament-page { padding: 40px 6% 55px; }
+  .tournament-menu { grid-template-columns: minmax(220px, .7fr) minmax(0, 1.8fr); }
   .player-bar { min-height: 94px; gap: 9px; padding: 9px; }
   .player-rank-icon { width: 58px; height: 58px; }
   .player-avatar { width: 38px; height: 38px; }
@@ -314,12 +325,16 @@ button:not(:disabled):active { transform: scale(.98); }
   .admin-user-row .button { width: 100%; }
   .button-small { min-height: 34px; }
   .play-area { padding: 40px 15px 46px; }
+  .tournament-page { padding: 30px 15px 44px; }
+  .tournament-page-heading { align-items: flex-start; flex-direction: column-reverse; gap: 14px; }
+  .tournament-page-heading .button { min-height: 36px; }
   .tournament-menu { grid-template-columns: 1fr; gap: 13px; padding: 13px; }
   .tournament-heading { align-items: flex-start; }
   .tournament-heading h3 { font-size: 18px; }
   .tournament-heading-actions { flex-direction: column; align-items: flex-end; gap: 7px; }
-  .tournament-entrant { min-height: 34px; padding: 4px 6px; }
-  .tournament-round { width: 170px; flex-basis: 170px; }
+  .tournament-entrants { grid-template-columns: 1fr; }
+  .tournament-entrant { min-height: 44px; padding: 5px 7px; }
+  .tournament-round { width: 190px; flex-basis: 190px; }
   .section-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
   .section-heading h2 { font-size: 26px; }
   .time-controls { width: 100%; }

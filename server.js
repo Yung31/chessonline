@@ -951,10 +951,13 @@ function activeSocketFor(userId) {
 function tournamentPlayerView(userId) {
   const account = getAccountById(userId);
   if (!account) return null;
+  const rank = rankForExperience(account.experience);
   return {
     id: account.id,
     username: account.username,
-    rank: rankForExperience(account.experience).level
+    rank: rank.level,
+    rankName: rank.name,
+    rankImage: rank.image
   };
 }
 
