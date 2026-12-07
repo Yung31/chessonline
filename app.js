@@ -54,6 +54,7 @@ const state = {
   dataChannel: null,
   lanRole: null,
   lanReady: false,
+  lanSessionId: null,
   chess: null,
   gameId: null,
   mode: "online",
@@ -92,6 +93,7 @@ let lanScannerStream = null;
 let lanScannerFrame = null;
 let lanScanning = false;
 let lanScannerRequest = 0;
+let lanHandoffChannel = null;
 
 const boardElement = $("#live-board");
 const overlay = $("#board-overlay");
@@ -1254,17 +1256,17 @@ async function scanLanCode(expectedType) {
         if (codes.length) {
           let description;
           try {
-            description = parseLanDescription(codes[0].rawValue, expectedType);
+            description = parseLanQrPayload(codes[0].rawValue, expectedType);
           } catch {
             $("#lan-scanner-status").textContent = `That QR code is not a ${expectedType}. Keep scanning or paste the code instead.`;
           }
           if (description) {
             stopLanScanner();
             if (expectedType === "offer") {
-              $("#lan-remote-offer").value = JSON.stringify(description);
+              $("#lan-remote-offer").value = serializeLanDescription(description.description, description.sessionId);
               await createLanAnswer();
             } else {
-              $("#lan-remote-answer").value = JSON.stringify(description);
+              $("#lan-remote-answer").value = serializeLanDescription(description.description, description.sessionId);
               await connectLanHost();
             }
             return;
@@ -1286,21 +1288,86 @@ async function scanLanCode(expectedType) {
 }
 
 function parseLanDescription(value, expectedType) {
-  let description;
+  let code;
   try {
-    description = JSON.parse(value);
+    code = JSON.parse(value);
   } catch {
     throw new Error("Paste the complete session code from the other player.");
+  }
+  let sessionId = null;
+  let description = code;
+  if (code?.format === "chessonline-lan") {
+    if (code.version !== 1 || typeof code.sessionId !== "string" ||
+      !/^[a-f0-9]{32}$/.test(code.sessionId)) {
+      throw new Error("That LAN invite link is invalid or expired.");
+    }
+    sessionId = code.sessionId;
+    description = { type: code.type, sdp: code.sdp };
   }
   if (description?.type !== expectedType || typeof description.sdp !== "string" || description.sdp.length > 150_000) {
     throw new Error(`That session code is not a valid ${expectedType}.`);
   }
-  return description;
+  return { description, sessionId };
+}
+
+function serializeLanDescription(description, sessionId = state.lanSessionId) {
+  if (!sessionId) return JSON.stringify(description);
+  return JSON.stringify({
+    format: "chessonline-lan",
+    version: 1,
+    sessionId,
+    type: description.type,
+    sdp: description.sdp
+  });
+}
+
+function encodeLanPayload(value) {
+  const bytes = new TextEncoder().encode(value);
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function decodeLanPayload(value) {
+  if (typeof value !== "string" || value.length > 250_000 || !/^[a-zA-Z0-9_-]+$/.test(value)) {
+    throw new Error("That LAN invite link is invalid or incomplete.");
+  }
+  let base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  base64 += "=".repeat((4 - base64.length % 4) % 4);
+  const binary = atob(base64);
+  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+function createLanInviteLink(code) {
+  const invite = new URL(window.location.href);
+  invite.hash = `lan=${encodeLanPayload(code)}`;
+  return invite.href;
+}
+
+function parseLanQrPayload(value, expectedType) {
+  let code = value;
+  try {
+    const url = new URL(value);
+    const encoded = new URLSearchParams(url.hash.slice(1)).get("lan");
+    if (encoded) code = decodeLanPayload(encoded);
+  } catch {
+    // A pasted JSON session code is also a valid QR payload.
+  }
+  return parseLanDescription(code, expectedType);
+}
+
+function createLanSessionId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0")
+  ).join("");
 }
 
 function renderLanQr(selector, value) {
   const container = $(selector);
-  const code = qrcode(0, "M");
+  const code = qrcode(0, "L");
   code.addData(value);
   code.make();
   const image = document.createElement("img");
@@ -1407,6 +1474,15 @@ function handleLanMessage(event) {
     finishLanGame(message.reason === "checkmate" ? "Your opponent won by checkmate." : "The game is a draw.");
     return;
   }
+  if (message?.type === "chat") {
+    if (state.mode !== "lan" || !state.gameId) return;
+    if (typeof message.message !== "string" || !message.message.trim() || message.message.length > 280) {
+      toast("Received an invalid chat message from the LAN player.");
+      return;
+    }
+    addGameChatMessage(state.opponent?.username || "LAN Player", message.message, false);
+    return;
+  }
   if (message?.type !== "move" || state.mode !== "lan" || !state.gameId) return;
   if (typeof message.from !== "string" || typeof message.to !== "string" ||
     state.chess.turn() === (state.color === "white" ? "w" : "b")) {
@@ -1468,14 +1544,38 @@ function createLanPeer(role) {
   return peer;
 }
 
+function closeLanHandoffChannel() {
+  lanHandoffChannel?.close();
+  lanHandoffChannel = null;
+}
+
+function openLanHandoffChannel(sessionId) {
+  closeLanHandoffChannel();
+  if (!("BroadcastChannel" in window)) return;
+  const channel = new BroadcastChannel("chessonline-lan-handoff");
+  lanHandoffChannel = channel;
+  channel.addEventListener("message", (event) => {
+    const message = event.data;
+    if (message?.type !== "answer" || message.sessionId !== sessionId ||
+      typeof message.sdp !== "string") return;
+    const answer = serializeLanDescription({ type: "answer", sdp: message.sdp }, sessionId);
+    $("#lan-remote-answer").value = answer;
+    connectLanHost(answer).then((connected) => {
+      channel.postMessage({ type: "answer-result", sessionId, connected });
+    });
+  });
+}
+
 function closeLanSession() {
   stopLanScanner();
+  closeLanHandoffChannel();
   const channel = state.dataChannel;
   const peer = state.peerConnection;
   state.dataChannel = null;
   state.peerConnection = null;
   state.lanReady = false;
   state.lanRole = null;
+  state.lanSessionId = null;
   if (channel && channel.readyState !== "closed") channel.close();
   if (peer && peer.signalingState !== "closed") peer.close();
 }
@@ -1487,16 +1587,21 @@ async function createLanOffer() {
     setLanModal(true);
     showLanStep("host");
     $("#lan-offer").value = "";
+    $("#lan-invite-link").value = "";
     $("#lan-offer-qr").replaceChildren();
     $("#lan-host-status").textContent = "Preparing a direct connection…";
+    state.lanSessionId = createLanSessionId();
     const peer = createLanPeer("host");
     await peer.setLocalDescription(await peer.createOffer());
     await waitForIceGathering(peer);
-    const offer = JSON.stringify(peer.localDescription);
+    const offer = serializeLanDescription(peer.localDescription);
+    const inviteLink = createLanInviteLink(offer);
     $("#lan-offer").value = offer;
+    $("#lan-invite-link").value = inviteLink;
+    openLanHandoffChannel(state.lanSessionId);
     $("#lan-host-status").textContent = "Share this code with the other player.";
     try {
-      renderLanQr("#lan-offer-qr", offer);
+      renderLanQr("#lan-offer-qr", inviteLink);
     } catch (error) {
       console.error("Could not generate the LAN offer QR code.", error);
       $("#lan-host-status").textContent = "QR generation failed. Copy or paste the session code below.";
@@ -1512,20 +1617,25 @@ async function createLanOffer() {
 async function createLanAnswer() {
   const offer = $("#lan-remote-offer").value.trim();
   try {
+    const parsedOffer = parseLanDescription(offer, "offer");
     closeLanSession();
     showLanStep("answer");
     $("#lan-answer").value = "";
+    $("#lan-answer-link").value = "";
     $("#lan-answer-qr").replaceChildren();
     $("#lan-answer-status").textContent = "Preparing a direct connection…";
+    state.lanSessionId = parsedOffer.sessionId;
     const peer = createLanPeer("join");
-    await peer.setRemoteDescription(parseLanDescription(offer, "offer"));
+    await peer.setRemoteDescription(parsedOffer.description);
     await peer.setLocalDescription(await peer.createAnswer());
     await waitForIceGathering(peer);
-    const answer = JSON.stringify(peer.localDescription);
+    const answer = serializeLanDescription(peer.localDescription);
+    const answerLink = createLanInviteLink(answer);
     $("#lan-answer").value = answer;
+    $("#lan-answer-link").value = answerLink;
     $("#lan-answer-status").textContent = "Send this answer code back to the host.";
     try {
-      renderLanQr("#lan-answer-qr", answer);
+      renderLanQr("#lan-answer-qr", answerLink);
     } catch (error) {
       console.error("Could not generate the LAN answer QR code.", error);
       $("#lan-answer-status").textContent = "QR generation failed. Copy or paste the session code below.";
@@ -1538,23 +1648,88 @@ async function createLanAnswer() {
   }
 }
 
-async function connectLanHost() {
+async function connectLanHost(code = $("#lan-remote-answer").value.trim()) {
   try {
     if (!state.peerConnection || state.lanRole !== "host") throw new Error("Create a LAN session first.");
-    await state.peerConnection.setRemoteDescription(parseLanDescription($("#lan-remote-answer").value.trim(), "answer"));
+    const parsedAnswer = parseLanDescription(code, "answer");
+    if (parsedAnswer.sessionId && parsedAnswer.sessionId !== state.lanSessionId) {
+      throw new Error("That answer belongs to a different LAN invite.");
+    }
+    await state.peerConnection.setRemoteDescription(parsedAnswer.description);
     $("#lan-host-status").textContent = "Answer received. Connecting directly…";
+    return true;
   } catch (error) {
     toast(error.message);
+    return false;
   }
 }
 
 async function copyLanCode(selector) {
   try {
     await navigator.clipboard.writeText($(selector).value);
-    toast("Session code copied.");
+    toast(selector.includes("link") ? "LAN invite link copied." : "Session code copied.");
   } catch (error) {
     console.error("Could not copy the LAN session code.", error);
-    toast("Could not copy the code. Select and copy it manually.");
+    toast("Could not copy it. Select and copy the text manually.");
+  }
+}
+
+async function relayLanAnswerToHost(sessionId, sdp) {
+  if (!("BroadcastChannel" in window)) return false;
+  const channel = new BroadcastChannel("chessonline-lan-handoff");
+  return new Promise((resolve) => {
+    const timeout = setTimeout(() => {
+      channel.close();
+      resolve(false);
+    }, 3_000);
+    channel.addEventListener("message", (event) => {
+      if (event.data?.type !== "answer-result" || event.data.sessionId !== sessionId) return;
+      clearTimeout(timeout);
+      channel.close();
+      resolve(event.data.connected === true);
+    });
+    channel.postMessage({ type: "answer", sessionId, sdp });
+  });
+}
+
+async function processLanInviteFromUrl() {
+  const encoded = new URLSearchParams(window.location.hash.slice(1)).get("lan");
+  if (!encoded) return;
+  try {
+    const code = decodeLanPayload(encoded);
+    const raw = JSON.parse(code);
+    if (raw?.type !== "offer" && raw?.type !== "answer") {
+      throw new Error("That LAN invite link is invalid.");
+    }
+    const parsed = parseLanDescription(code, raw.type);
+    history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+    const sessionCode = serializeLanDescription(parsed.description, parsed.sessionId);
+    if (raw.type === "offer") {
+      setLanModal(true);
+      showLanStep("join");
+      $("#lan-remote-offer").value = sessionCode;
+      await createLanAnswer();
+      return;
+    }
+    if (state.peerConnection && state.lanRole === "host" && parsed.sessionId === state.lanSessionId) {
+      $("#lan-remote-answer").value = sessionCode;
+      await connectLanHost(sessionCode);
+      return;
+    }
+    setLanModal(true);
+    showLanStep("answer");
+    $("#lan-answer").value = sessionCode;
+    $("#lan-answer-link").value = createLanInviteLink(sessionCode);
+    const delivered = parsed.sessionId
+      ? await relayLanAnswerToHost(parsed.sessionId, parsed.description.sdp)
+      : false;
+    $("#lan-answer-status").textContent = delivered
+      ? "Answer delivered to the open host tab. Switch back to the game."
+      : "Could not reach the waiting host tab. Copy the answer code into the host’s open game.";
+    toast(delivered ? "LAN answer delivered to the host." : "Copy this answer code into the host’s open game.");
+  } catch (error) {
+    history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+    toast(error.message);
   }
 }
 
@@ -2271,6 +2446,7 @@ $("#lan-host-button").addEventListener("click", createLanOffer);
 $("#lan-join-button").addEventListener("click", () => {
   $("#lan-remote-offer").value = "";
   $("#lan-answer").value = "";
+  $("#lan-answer-link").value = "";
   setLanModal(true);
   showLanStep("join");
 });
@@ -2282,6 +2458,8 @@ $("#lan-create-answer").addEventListener("click", createLanAnswer);
 $("#lan-connect-host").addEventListener("click", connectLanHost);
 $("#lan-copy-offer").addEventListener("click", () => copyLanCode("#lan-offer"));
 $("#lan-copy-answer").addEventListener("click", () => copyLanCode("#lan-answer"));
+$("#lan-copy-invite-link").addEventListener("click", () => copyLanCode("#lan-invite-link"));
+$("#lan-copy-answer-link").addEventListener("click", () => copyLanCode("#lan-answer-link"));
 $("#lan-scan-offer").addEventListener("click", () => scanLanCode("offer"));
 $("#lan-scan-answer").addEventListener("click", () => scanLanCode("answer"));
 $("#lan-stop-scanner").addEventListener("click", stopLanScanner);
@@ -2486,6 +2664,7 @@ updatePlayerBars();
 resetGame();
 updateTimeControl();
 processEmailLink();
+processLanInviteFromUrl();
 
 if (state.token) {
   api("/api/me").then(({ account }) => {
