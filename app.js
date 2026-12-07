@@ -72,6 +72,7 @@ const state = {
   signupStep: 1,
   signupProfilePicture: null,
   signupPicturePreviewUrl: null,
+  chatActive: false,
   friends: [],
   incomingFriends: [],
   outgoingFriends: [],
@@ -86,6 +87,11 @@ const state = {
   progressNotificationTimer: null,
   timeControl: 600_000
 };
+
+let lanScannerStream = null;
+let lanScannerFrame = null;
+let lanScanning = false;
+let lanScannerRequest = 0;
 
 const boardElement = $("#live-board");
 const overlay = $("#board-overlay");
@@ -151,6 +157,12 @@ function setAdminModal(open) {
     $("#admin-key-modal-backdrop").classList.add("hidden");
     $("#admin-access-key").value = "";
     state.adminKey = null;
+    return;
+  }
+  if (message?.type === "chat") {
+    if (!state.chatActive || typeof message.message !== "string" ||
+      !message.message.trim() || message.message.length > 280) return;
+    addGameChatMessage(state.opponent?.username || "LAN Player", message.message, false);
     return;
   }
   if (state.account?.isAdmin !== true) return;
@@ -460,6 +472,7 @@ function finishLanGame(message, peerMessage = null) {
   if (peerMessage) sendLanMessage(peerMessage);
   state.gameId = null;
   state.mode = "online";
+  setGameChatActive(false);
   state.pendingMove = false;
   $("#match-title").textContent = message;
   $("#match-description").textContent = "LAN games do not change online account progression.";
@@ -556,6 +569,7 @@ function finishBotGame(result) {
   state.account = { ...state.account, ...result.account };
   state.gameId = null;
   state.mode = "online";
+  setGameChatActive(false);
   state.progressMode = "bot";
   state.pendingMove = false;
   $("#match-title").textContent = result.outcome === "win" ? "You beat the bot!" : result.outcome === "draw" ? "Draw game." : "Bot game over.";
@@ -591,6 +605,8 @@ async function startBotGame() {
     const match = await api("/api/bot/matches", { method: "POST", body: "{}" });
     state.gameId = match.gameId;
     state.mode = "bot";
+    clearGameChat();
+    setGameChatActive(false);
     state.progressMode = "bot";
     state.color = match.color;
     state.orientation = match.color;
@@ -634,6 +650,8 @@ function startLocalBotGame() {
   }
   state.gameId = `guest-bot-${Date.now()}`;
   state.mode = "bot-local";
+  clearGameChat();
+  setGameChatActive(false);
   state.progressMode = "online";
   state.color = "white";
   state.orientation = "white";
@@ -740,7 +758,7 @@ function updateRankBadge(prefix, account) {
   image.classList.toggle("hidden", !rank);
   label.classList.toggle("hidden", !rank);
   if (!rank) return;
-  image.src = rankImageUrl(rank);
+  image.src = rankImageUrl(rank.image);
   image.alt = `${rank.name} emblem`;
   label.textContent = rank.name;
 }
@@ -760,9 +778,8 @@ function openPlayerProfile(account) {
   $("#player-profile-backdrop").classList.remove("hidden");
 }
 
-function rankImageUrl(rank) {
-  const baseUrl = state.account?.isGuest || state.mode === "lan" ? window.location.href : API_URL;
-  return new URL(rank.image, baseUrl).href;
+function rankImageUrl(imagePath) {
+  return new URL(imagePath.replace(/^\/+/, ""), import.meta.url).href;
 }
 
 function updateProfileRank() {
@@ -773,10 +790,11 @@ function updateProfileRank() {
   }
   const rank = state.account.rank;
   profile.classList.remove("hidden");
-  $("#profile-rank-icon").src = rankImageUrl(rank);
+  $("#profile-rank-icon").src = rankImageUrl(rank.image);
   $("#profile-rank-icon").alt = `${rank.name} emblem`;
   $("#profile-username").textContent = state.account.username;
   $("#profile-rank-label").textContent = rank.name;
+  renderBadges($("#profile-badges"), state.account.badges);
   $("#profile-xp-label").textContent = rank.maxed
     ? `${state.account.experience.toLocaleString()} EXP · MAX`
     : `${rank.currentXp.toLocaleString()} / ${rank.xpToNext.toLocaleString()} EXP`;
@@ -799,7 +817,7 @@ function updateProgressNotification() {
   const experience = botProgress ? state.account.botExperience : state.account.experience;
   const rank = botProgress ? state.account.botRank : state.account.rank;
   const icon = $("#progress-rank-icon");
-  icon.src = rankImageUrl(rank);
+  icon.src = rankImageUrl(rank.image);
   icon.alt = `${rank.name} emblem`;
   $("#progress-rank-label").textContent = rank.name;
   $("#progress-mode-label").textContent = state.account.isGuest ? "GUEST RANK" : botProgress ? "BOT RANK" : "ONLINE RANK";
@@ -950,7 +968,7 @@ function renderTournament(tournament, preview = null) {
       row.classList.add(entrant.status);
       const icon = document.createElement("img");
       icon.className = "tournament-rank-icon";
-      icon.src = new URL(entrant.rankImage, API_URL).href;
+      icon.src = rankImageUrl(entrant.rankImage);
       icon.alt = `${entrant.rankName} emblem`;
       row.append(seed, icon, username);
       const rank = document.createElement("span");
@@ -982,7 +1000,7 @@ function renderTournament(tournament, preview = null) {
         if (player) {
           const icon = document.createElement("img");
           icon.className = "tournament-match-rank-icon";
-          icon.src = new URL(player.rankImage, API_URL).href;
+          icon.src = rankImageUrl(player.rankImage);
           icon.alt = `${player.rankName} emblem`;
           row.append(icon);
         } else {
@@ -1022,6 +1040,59 @@ function renderTournament(tournament, preview = null) {
 
 function setGameStatus(message, active = false) {
   $("#game-status").innerHTML = `<span class="status-dot ${active ? "active" : ""}"></span>${message}`;
+}
+
+function clearGameChat() {
+  const messages = $("#game-chat-messages");
+  messages.replaceChildren();
+  const empty = document.createElement("p");
+  empty.className = "chat-empty";
+  empty.textContent = "Chat with your opponent during a game.";
+  messages.append(empty);
+}
+
+function setGameChatActive(active) {
+  state.chatActive = active;
+  $("#game-chat-input").disabled = !active;
+  $("#game-chat-send").disabled = !active;
+  $("#game-chat-status").textContent = active
+    ? "Visible only to the players in this game"
+    : "Available during online and LAN games";
+}
+
+function addGameChatMessage(sender, message, isSelf) {
+  if (typeof message !== "string" || !message.trim() || message.length > 280) return;
+  const list = $("#game-chat-messages");
+  list.querySelector(".chat-empty")?.remove();
+  const row = document.createElement("div");
+  row.className = `chat-message${isSelf ? " self" : ""}`;
+  const author = document.createElement("span");
+  author.className = "chat-message-author";
+  author.textContent = sender;
+  const text = document.createElement("span");
+  text.className = "chat-message-text";
+  text.textContent = message;
+  row.append(author, text);
+  list.append(row);
+  if (list.children.length > 100) list.firstElementChild.remove();
+  list.scrollTop = list.scrollHeight;
+}
+
+function sendGameChat(event) {
+  event.preventDefault();
+  if (!state.chatActive) return;
+  const input = $("#game-chat-input");
+  const message = input.value.trim();
+  if (!message) return;
+  if (message.length > 280) return toast("Messages can be up to 280 characters.");
+  if (state.mode === "lan") {
+    if (!sendLanMessage({ type: "chat", message })) return;
+    addGameChatMessage(state.account?.username || "Guest", message, true);
+  } else {
+    if (!state.socket?.connected) return toast("Chat is unavailable while reconnecting.");
+    state.socket.emit("game:chat", { gameId: state.gameId, message });
+  }
+  input.value = "";
 }
 
 function renderMoves() {
@@ -1102,6 +1173,8 @@ function setMatchmaking(queued) {
 function resetGame() {
   state.gameId = null;
   state.mode = "online";
+  setGameChatActive(false);
+  clearGameChat();
   state.chess = new Chess();
   state.opponent = null;
   state.pendingMove = false;
@@ -1123,13 +1196,93 @@ function resetGame() {
 }
 
 function setLanModal(open) {
+  if (!open) stopLanScanner();
   $("#lan-modal-backdrop").classList.toggle("hidden", !open);
 }
 
 function showLanStep(step) {
+  stopLanScanner();
   document.querySelectorAll(".lan-step").forEach((section) => {
     section.classList.toggle("hidden", section.dataset.lanStep !== step);
   });
+}
+
+function stopLanScanner() {
+  lanScannerRequest += 1;
+  lanScanning = false;
+  if (lanScannerFrame !== null) cancelAnimationFrame(lanScannerFrame);
+  lanScannerFrame = null;
+  if (lanScannerStream) {
+    lanScannerStream.getTracks().forEach((track) => track.stop());
+    lanScannerStream = null;
+  }
+  const video = $("#lan-scanner-video");
+  if (video) video.srcObject = null;
+  $("#lan-scanner")?.classList.add("hidden");
+}
+
+async function scanLanCode(expectedType) {
+  if (!("BarcodeDetector" in window)) {
+    toast("QR scanning is not supported in this browser. Paste the session code instead.");
+    return;
+  }
+  stopLanScanner();
+  const request = lanScannerRequest;
+  try {
+    const detector = new BarcodeDetector({ formats: ["qr_code"] });
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: "environment" }
+    });
+    if (request !== lanScannerRequest) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    lanScannerStream = stream;
+    const video = $("#lan-scanner-video");
+    video.srcObject = lanScannerStream;
+    await video.play();
+    if (request !== lanScannerRequest) return;
+    $("#lan-scanner").classList.remove("hidden");
+    $("#lan-scanner-status").textContent = "Point the camera at the other player’s QR code.";
+    lanScanning = true;
+    const scanFrame = async () => {
+      if (!lanScanning) return;
+      try {
+        const codes = await detector.detect(video);
+        if (!lanScanning) return;
+        if (codes.length) {
+          let description;
+          try {
+            description = parseLanDescription(codes[0].rawValue, expectedType);
+          } catch {
+            $("#lan-scanner-status").textContent = `That QR code is not a ${expectedType}. Keep scanning or paste the code instead.`;
+          }
+          if (description) {
+            stopLanScanner();
+            if (expectedType === "offer") {
+              $("#lan-remote-offer").value = JSON.stringify(description);
+              await createLanAnswer();
+            } else {
+              $("#lan-remote-answer").value = JSON.stringify(description);
+              await connectLanHost();
+            }
+            return;
+          }
+        }
+        lanScannerFrame = requestAnimationFrame(scanFrame);
+      } catch (error) {
+        stopLanScanner();
+        console.error("Could not scan the LAN QR code.", error);
+        toast("Could not scan the QR code. Paste the session code instead.");
+      }
+    };
+    lanScannerFrame = requestAnimationFrame(scanFrame);
+  } catch (error) {
+    stopLanScanner();
+    console.error("Could not start the LAN QR scanner.", error);
+    toast("Could not access the camera. Check camera permission or paste the session code instead.");
+  }
 }
 
 function parseLanDescription(value, expectedType) {
@@ -1143,6 +1296,17 @@ function parseLanDescription(value, expectedType) {
     throw new Error(`That session code is not a valid ${expectedType}.`);
   }
   return description;
+}
+
+function renderLanQr(selector, value) {
+  const container = $(selector);
+  const code = qrcode(0, "M");
+  code.addData(value);
+  code.make();
+  const image = document.createElement("img");
+  image.src = code.createDataURL(5, 4);
+  image.alt = "Scan this QR code to exchange the LAN session code";
+  container.replaceChildren(image);
 }
 
 function waitForIceGathering(peer) {
@@ -1175,6 +1339,8 @@ function startLanGame() {
   if (!state.lanReady || state.gameId) return;
   state.gameId = `lan-${Date.now()}`;
   state.mode = "lan";
+  clearGameChat();
+  setGameChatActive(true);
   state.progressMode = "online";
   state.color = state.lanRole === "host" ? "white" : "black";
   state.orientation = state.color;
@@ -1303,6 +1469,7 @@ function createLanPeer(role) {
 }
 
 function closeLanSession() {
+  stopLanScanner();
   const channel = state.dataChannel;
   const peer = state.peerConnection;
   state.dataChannel = null;
@@ -1319,12 +1486,22 @@ async function createLanOffer() {
     closeLanSession();
     setLanModal(true);
     showLanStep("host");
+    $("#lan-offer").value = "";
+    $("#lan-offer-qr").replaceChildren();
     $("#lan-host-status").textContent = "Preparing a direct connection…";
     const peer = createLanPeer("host");
     await peer.setLocalDescription(await peer.createOffer());
     await waitForIceGathering(peer);
-    $("#lan-offer").value = JSON.stringify(peer.localDescription);
+    const offer = JSON.stringify(peer.localDescription);
+    $("#lan-offer").value = offer;
     $("#lan-host-status").textContent = "Share this code with the other player.";
+    try {
+      renderLanQr("#lan-offer-qr", offer);
+    } catch (error) {
+      console.error("Could not generate the LAN offer QR code.", error);
+      $("#lan-host-status").textContent = "QR generation failed. Copy or paste the session code below.";
+      toast("Could not generate the QR code. You can still copy or paste the session code.");
+    }
   } catch (error) {
     closeLanSession();
     $("#lan-host-status").textContent = error.message;
@@ -1337,13 +1514,23 @@ async function createLanAnswer() {
   try {
     closeLanSession();
     showLanStep("answer");
+    $("#lan-answer").value = "";
+    $("#lan-answer-qr").replaceChildren();
     $("#lan-answer-status").textContent = "Preparing a direct connection…";
     const peer = createLanPeer("join");
     await peer.setRemoteDescription(parseLanDescription(offer, "offer"));
     await peer.setLocalDescription(await peer.createAnswer());
     await waitForIceGathering(peer);
-    $("#lan-answer").value = JSON.stringify(peer.localDescription);
+    const answer = JSON.stringify(peer.localDescription);
+    $("#lan-answer").value = answer;
     $("#lan-answer-status").textContent = "Send this answer code back to the host.";
+    try {
+      renderLanQr("#lan-answer-qr", answer);
+    } catch (error) {
+      console.error("Could not generate the LAN answer QR code.", error);
+      $("#lan-answer-status").textContent = "QR generation failed. Copy or paste the session code below.";
+      toast("Could not generate the QR code. You can still copy or paste the session code.");
+    }
   } catch (error) {
     closeLanSession();
     showLanStep("join");
@@ -1450,6 +1637,8 @@ function setUpSocket() {
     state.queuedAt = null;
     state.gameId = match.gameId;
     state.mode = match.tournamentId ? "tournament" : "online";
+    clearGameChat();
+    setGameChatActive(true);
     if (match.tournamentId) showTournamentPage(false);
     state.progressMode = "online";
     $("#bot-button").disabled = true;
@@ -1486,6 +1675,8 @@ function setUpSocket() {
   state.socket.on("game:resume", (gameState) => {
     state.gameId = gameState.gameId;
     state.mode = gameState.tournamentId ? "tournament" : "online";
+    clearGameChat();
+    setGameChatActive(true);
     if (gameState.tournamentId) showTournamentPage(false);
     state.progressMode = "online";
     state.color = gameState.color;
@@ -1526,6 +1717,11 @@ function setUpSocket() {
     const myTurn = gameState.turn === (state.color === "white" ? "w" : "b");
     $("#board-hint").textContent = gameState.check ? (myTurn ? "You’re in check. Find a safe move." : "Check — your opponent must respond.") : myTurn ? "Your move." : "Opponent’s turn.";
   });
+  state.socket.on("game:chat", (message) => {
+    if (!state.chatActive || message.gameId !== state.gameId) return;
+    addGameChatMessage(message.sender, message.message, message.sender === state.account?.username);
+  });
+  state.socket.on("game:chat:error", ({ error }) => toast(error));
   state.socket.on("game:clock", ({ clocks }) => updateClocks(clocks));
   state.socket.on("game:error", ({ error }) => {
     state.pendingMove = false;
@@ -1543,6 +1739,7 @@ function setUpSocket() {
   state.socket.on("game:over", (result) => {
     if (result.gameId !== state.gameId) return;
     state.pendingMove = false;
+    setGameChatActive(false);
     updateClocks(result.clocks);
     const updatedAccount = state.color === "white" ? result.white : result.black;
     const previousRank = state.account?.rank?.level;
@@ -1625,7 +1822,7 @@ function renderFriends() {
     name.textContent = friend.username;
     const rankIcon = document.createElement("img");
     rankIcon.className = "friend-rank-icon";
-    rankIcon.src = new URL(friend.rank.image, API_URL).href;
+    rankIcon.src = rankImageUrl(friend.rank.image);
     rankIcon.alt = `${friend.rank.name} emblem`;
     const rankName = document.createElement("span");
     rankName.className = "friend-rank-label";
@@ -1980,6 +2177,7 @@ function updateSignupStep() {
 }
 
 $("#auth-form").addEventListener("submit", authenticate);
+$("#game-chat-form").addEventListener("submit", sendGameChat);
 $("#signup-next").addEventListener("click", () => {
   if (!$("#auth-form").reportValidity()) return;
   state.signupStep = 2;
@@ -2084,6 +2282,9 @@ $("#lan-create-answer").addEventListener("click", createLanAnswer);
 $("#lan-connect-host").addEventListener("click", connectLanHost);
 $("#lan-copy-offer").addEventListener("click", () => copyLanCode("#lan-offer"));
 $("#lan-copy-answer").addEventListener("click", () => copyLanCode("#lan-answer"));
+$("#lan-scan-offer").addEventListener("click", () => scanLanCode("offer"));
+$("#lan-scan-answer").addEventListener("click", () => scanLanCode("answer"));
+$("#lan-stop-scanner").addEventListener("click", stopLanScanner);
 $("#lan-end-session").addEventListener("click", () => {
   closeLanSession();
   setLanModal(false);

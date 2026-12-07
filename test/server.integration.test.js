@@ -34,7 +34,6 @@ function expectNoEvent(socket, event, timeout) {
 }
 
 async function request(base, route, token, body, method, adminKey) {
-  console.log("integration request:", method || (body === undefined ? "GET" : "POST"), route);
   const response = await fetch(`${base}${route}`, {
     method: method || (body === undefined ? "GET" : "POST"),
     headers: {
@@ -226,13 +225,19 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     assert.match(homeHtml, /id="drawer-friend-form"/);
     assert.match(homeHtml, /id="signup-step-2"/);
     assert.match(homeHtml, /id="player-profile-backdrop"/);
+    assert.match(homeHtml, /id="game-chat-form"/);
+    assert.match(homeHtml, /created with ❤️ by Elias/);
     assert.doesNotMatch(homeHtml, /friend-modal-backdrop|community-strip/);
     const appSourceResponse = await fetch(`${base}/app.js`);
     assert.equal(appSourceResponse.status, 200);
+    const appSource = await appSourceResponse.text();
     assert.match(
-      await appSourceResponse.text(),
+      appSource,
       /import\((?:new URL\("\/vendor\/chess\.js", API_URL\)|"https:\/\/cdn\.jsdelivr\.net\/npm\/chess\.js@1\.4\.0\/\+esm")\)/
     );
+    assert.match(appSource, /new URL\(imagePath\.replace/);
+    assert.match(appSource, /, import\.meta\.url\)/);
+    assert.doesNotMatch(appSource, /new URL\((?:rank\.image|entrant\.rankImage|player\.rankImage), API_URL\)/);
     const sameOrigin = new URL(base);
     sameOrigin.protocol = "https:";
     const sameOriginAppResponse = await fetch(`${base}/app.js`, {
@@ -384,6 +389,23 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     assert.equal(bobGame.opponent.avatarUrl, alice.data.account.avatarUrl);
     assert.deepEqual(bobGame.opponent.badges, []);
     assert.deepEqual(aliceGame.clocks, { w: 180_000, b: 180_000 });
+
+    const aliceChat = once(aliceSocket, "game:chat");
+    const bobChat = once(bobSocket, "game:chat");
+    aliceSocket.emit("game:chat", { gameId: aliceGame.gameId, message: "Good game!" });
+    const [aliceChatMessage, bobChatMessage] = await Promise.all([aliceChat, bobChat]);
+    assert.equal(aliceChatMessage.sender, alice.data.account.username);
+    assert.equal(aliceChatMessage.message, "Good game!");
+    assert.equal(bobChatMessage.gameId, aliceGame.gameId);
+    assert.equal(bobChatMessage.message, "Good game!");
+    const longChatError = once(aliceSocket, "game:chat:error");
+    aliceSocket.emit("game:chat", { gameId: aliceGame.gameId, message: "x".repeat(281) });
+    assert.match((await longChatError).error, /280 characters/);
+    const rateLimitError = once(aliceSocket, "game:chat:error");
+    for (let index = 0; index < 5; index += 1) {
+      aliceSocket.emit("game:chat", { gameId: aliceGame.gameId, message: `Chat ${index}` });
+    }
+    assert.match((await rateLimitError).error, /too quickly/);
 
     const whiteSocket = aliceGame.color === "white" ? aliceSocket : bobSocket;
     const blackSocket = aliceGame.color === "black" ? aliceSocket : bobSocket;

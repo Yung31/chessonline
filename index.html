@@ -23,7 +23,7 @@
         <div class="profile-rank hidden" id="profile-rank">
           <img id="profile-rank-icon" class="profile-rank-icon" src="./ranks/MCC_-_Rank_1.webp" alt="">
           <div class="profile-rank-copy">
-            <div class="profile-name-row"><strong id="profile-username"></strong><span id="profile-rank-label">Rank 1</span></div>
+            <div class="profile-name-row"><strong id="profile-username"></strong><span id="profile-rank-label">Rank 1</span><span class="player-badges" id="profile-badges"></span></div>
             <div class="profile-xp-copy"><span id="profile-xp-label">0 / 100 EXP</span><small id="profile-win-streak"></small></div>
             <div class="profile-xp-track"><i id="profile-xp-progress"></i></div>
           </div>
@@ -78,6 +78,16 @@
               <div class="moves-list" id="moves-list"><div class="empty-moves"><span>♜</span><p>Moves will appear here.</p></div></div>
               <div class="game-status" id="game-status"><span class="status-dot"></span> WAITING FOR GAME</div>
             </div>
+            <section class="game-chat" id="game-chat" aria-label="Game chat">
+              <div class="chat-header"><span class="section-kicker">LIVE CHAT</span><span id="game-chat-status">Available during online and LAN games</span></div>
+              <div class="chat-messages" id="game-chat-messages" role="log" aria-live="polite" aria-relevant="additions">
+                <p class="chat-empty">Chat with your opponent during a game.</p>
+              </div>
+              <form class="game-chat-form" id="game-chat-form">
+                <input id="game-chat-input" type="text" maxlength="280" autocomplete="off" placeholder="Write a message…" aria-label="Chat message" disabled required>
+                <button class="button button-primary" id="game-chat-send" type="submit" disabled>Send</button>
+              </form>
+            </section>
           </aside>
         </div>
       </section>
@@ -135,6 +145,7 @@
     <div class="drawer-section"><h3>Friends <span id="friend-count">0</span></h3><div class="friends-rows" id="drawer-friends-list"></div></div>
     <div class="drawer-section"><h3>Incoming requests <span id="incoming-count">0</span></h3><div id="drawer-incoming-requests"></div></div>
     <div class="drawer-section"><h3>Sent requests <span id="outgoing-count">0</span></h3><div id="drawer-outgoing-requests"></div></div>
+    <p class="drawer-credit">created with ❤️ by Elias</p>
   </aside>
   <div class="progress-notification hidden" id="progress-notification" role="status" aria-live="polite">
     <img class="progress-notification-icon" id="progress-rank-icon" src="./ranks/MCC_-_Rank_1.webp" alt="Rank 1 emblem">
@@ -244,7 +255,9 @@
       <section class="lan-step hidden" data-lan-step="host">
         <label for="lan-offer">Your offer code</label>
         <textarea id="lan-offer" rows="5" readonly spellcheck="false"></textarea>
+        <div class="lan-qr" id="lan-offer-qr" aria-label="QR code for the LAN offer"></div>
         <button class="button button-outline lan-copy" id="lan-copy-offer" type="button">Copy offer code</button>
+        <button class="button button-outline lan-copy" id="lan-scan-answer" type="button">Scan player’s answer QR</button>
         <p class="lan-help" id="lan-host-status" aria-live="polite">Preparing a direct connection…</p>
         <label for="lan-remote-answer">Answer from the other player</label>
         <textarea id="lan-remote-answer" rows="5" spellcheck="false" placeholder="Paste their answer code here"></textarea>
@@ -253,17 +266,25 @@
       <section class="lan-step hidden" data-lan-step="join">
         <label for="lan-remote-offer">Offer code from the host</label>
         <textarea id="lan-remote-offer" rows="5" spellcheck="false" placeholder="Paste the host’s offer code here"></textarea>
+        <button class="button button-outline lan-copy" id="lan-scan-offer" type="button">Scan host’s offer QR</button>
         <button class="button button-primary auth-submit" id="lan-create-answer" type="button">Create answer code</button>
       </section>
       <section class="lan-step hidden" data-lan-step="answer">
         <label for="lan-answer">Your answer code</label>
         <textarea id="lan-answer" rows="5" readonly spellcheck="false"></textarea>
+        <div class="lan-qr" id="lan-answer-qr" aria-label="QR code for the LAN answer"></div>
         <button class="button button-outline lan-copy" id="lan-copy-answer" type="button">Copy answer code</button>
         <p class="lan-help" id="lan-answer-status" aria-live="polite">Send this answer code back to the host.</p>
       </section>
+      <div class="lan-scanner hidden" id="lan-scanner">
+        <video id="lan-scanner-video" playsinline muted></video>
+        <p class="lan-help" id="lan-scanner-status" aria-live="polite">Point the camera at the other player’s QR code.</p>
+        <button class="button button-outline lan-copy" id="lan-stop-scanner" type="button">Stop camera</button>
+      </div>
       <button class="text-button lan-end" id="lan-end-session" type="button">End LAN session</button>
     </section>
   </div>
+  <script src="./qrcode.js"></script>
   <script src="https://unpkg.com/socket.io-client@4.8.1/dist/socket.io.min.js"></script>
   <script type="module" src="./app.js"></script>
 </body>

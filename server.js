@@ -28,6 +28,9 @@ if (!JWT_SECRET || JWT_SECRET.length < 32) {
   throw new Error("Set JWT_SECRET to a random secret of at least 32 characters.");
 }
 const MAX_PROFILE_PICTURE_BYTES = 1024 * 1024;
+const MAX_GAME_CHAT_LENGTH = 280;
+const GAME_CHAT_WINDOW_MS = 5000;
+const GAME_CHAT_MAX_MESSAGES = 5;
 const DEVELOPER_USERNAME = normalizeUsername((process.env.DEVELOPER_USERNAME || "etc").trim());
 const ADMIN_ACCESS_KEY = process.env.ADMIN_ACCESS_KEY || "";
 const ADMIN_USERNAME = normalizeUsername((process.env.ADMIN_USERNAME || "").trim());
@@ -1498,6 +1501,35 @@ io.on("connection", (socket) => {
     io.to(game.socketIds[game.blackId]).emit("game:state", state);
     if (game.chess.isCheckmate()) finishGame(game, color === "w" ? "1-0" : "0-1", "checkmate");
     else if (game.chess.isDraw()) finishGame(game, "1/2-1/2", game.chess.isStalemate() ? "stalemate" : "draw");
+  });
+
+  socket.on("game:chat", (payload) => {
+    const gameId = payload && typeof payload === "object" ? payload.gameId : null;
+    const submittedMessage = payload && typeof payload === "object" ? payload.message : null;
+    const game = games.get(gameId);
+    if (!game || game.finished || !game.players[account.id] || game.socketIds[account.id] !== socket.id) {
+      return socket.emit("game:chat:error", { error: "Chat is only available in your active game." });
+    }
+    if (typeof submittedMessage !== "string" || !submittedMessage.trim()) {
+      return socket.emit("game:chat:error", { error: "Enter a chat message." });
+    }
+    const message = submittedMessage.trim();
+    if (message.length > MAX_GAME_CHAT_LENGTH) {
+      return socket.emit("game:chat:error", { error: `Messages can be up to ${MAX_GAME_CHAT_LENGTH} characters.` });
+    }
+    const now = Date.now();
+    const sentAt = (socket.data.gameChatSentAt || [])
+      .filter((timestamp) => now - timestamp < GAME_CHAT_WINDOW_MS);
+    if (sentAt.length >= GAME_CHAT_MAX_MESSAGES) {
+      socket.data.gameChatSentAt = sentAt;
+      return socket.emit("game:chat:error", { error: "You’re sending messages too quickly. Try again in a moment." });
+    }
+    sentAt.push(now);
+    socket.data.gameChatSentAt = sentAt;
+    const chatMessage = { gameId, sender: account.username, message, sentAt: now };
+    for (const playerId of [game.whiteId, game.blackId]) {
+      emitToPlayer(game, playerId, "game:chat", chatMessage);
+    }
   });
 
   socket.on("disconnect", () => {

@@ -41,6 +41,7 @@ a { color: inherit; text-decoration: none; }
 .profile-name-row, .profile-xp-copy { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .profile-name-row strong { overflow: hidden; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .profile-name-row span { flex: 0 0 auto; color: var(--green); font: 9px "IBM Plex Mono", monospace; }
+.profile-name-row .developer-badge { font-size: 8px; }
 .profile-xp-copy { margin-top: 3px; color: #aaa; font: 8px "IBM Plex Mono", monospace; }
 .profile-xp-copy small { color: #e3bd78; }
 .profile-xp-track { height: 3px; margin-top: 4px; overflow: hidden; border-radius: 3px; background: #303030; }
@@ -128,7 +129,7 @@ a { color: inherit; text-decoration: none; }
 .text-button:hover { color: var(--green); }
 .text-button:disabled { color: #5e5e5e; cursor: not-allowed; }
 .game-sidebar { display: flex; flex-direction: column; gap: 12px; }
-.match-card, .moves-card { border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+.match-card, .moves-card, .game-chat { border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
 .match-card { padding: 18px; }
 .match-card-top { display: flex; align-items: center; justify-content: space-between; }
 .section-kicker { color: #aaa; font-size: 8px; }
@@ -178,6 +179,21 @@ a { color: inherit; text-decoration: none; }
 .tournament-match-emblem-placeholder { width: 26px; height: 26px; }
 .tournament-match-status { display: block; margin-top: 5px; color: #777; font: 7px "IBM Plex Mono", monospace; text-align: right; letter-spacing: .05em; }
 .moves-card { display: flex; flex: 1; min-height: 225px; flex-direction: column; }
+.game-chat { display: flex; min-height: 235px; flex-direction: column; }
+.chat-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 15px; border-bottom: 1px solid var(--line); }
+.chat-header > span:last-child { color: #888; font-size: 8px; text-align: right; }
+.chat-messages { display: flex; min-height: 100px; max-height: 230px; flex: 1; flex-direction: column; gap: 7px; overflow-y: auto; padding: 10px 12px; }
+.chat-empty { margin: auto; color: #888; font-size: 10px; text-align: center; }
+.chat-message { max-width: 90%; padding: 7px 9px; border: 1px solid #303030; border-radius: 6px; background: #171717; }
+.chat-message.self { align-self: flex-end; border-color: #3a4930; background: #1b2117; }
+.chat-message-author { display: block; margin-bottom: 3px; color: var(--green); font: 600 8px "IBM Plex Mono", monospace; }
+.chat-message.self .chat-message-author { color: #c4b0ff; }
+.chat-message-text { color: #e5e5e5; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.game-chat-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; padding: 9px; border-top: 1px solid var(--line); }
+.game-chat-form input { width: 100%; min-width: 0; min-height: 36px; padding: 0 9px; border: 1px solid #3d3d3d; border-radius: 4px; outline: 0; background: #090909; color: #eee; font-size: 10px; }
+.game-chat-form input:focus { border-color: var(--green); }
+.game-chat-form .button { min-height: 36px; padding: 0 12px; font-size: 10px; }
+.game-chat-form .button:disabled { cursor: not-allowed; opacity: .5; }
 .moves-header { display: flex; justify-content: space-between; padding: 14px 15px; border-bottom: 1px solid var(--line); }
 .moves-header > span:last-child { color: #888; font-size: 8px; }
 .moves-list { min-height: 140px; flex: 1; overflow: auto; padding: 10px 14px; }
@@ -228,6 +244,7 @@ a { color: inherit; text-decoration: none; }
 .drawer-section h3 { display: flex; align-items: center; justify-content: space-between; margin: 0 0 8px; color: #ddd; font-size: 12px; }
 .drawer-section h3 span { color: var(--green); font: 10px "IBM Plex Mono", monospace; }
 .drawer-section .friend-row { flex-wrap: wrap; padding: 10px 2px; }
+.drawer-credit { margin: 28px 0 2px; padding-top: 11px; border-top: 1px solid #252525; color: #666; font: 8px "IBM Plex Mono", monospace; text-align: center; }
 .friend-actions { display: flex; width: 100%; justify-content: flex-end; gap: 12px; padding-left: 44px; }
 .friend-challenge { color: var(--green); }
 .friend-actions button:disabled { color: #666; cursor: not-allowed; }
@@ -286,6 +303,10 @@ footer > span b { padding-left: 4px; color: var(--green); }
 .lan-step .auth-submit { margin-top: 10px; }
 .lan-copy { width: 100%; min-height: 36px; margin-top: 7px; font-size: 10px; }
 .lan-help { color: #aaa; font-size: 10px; line-height: 1.5; }
+.lan-qr { display: flex; justify-content: center; margin: 12px auto; }
+.lan-qr img { width: min(100%, 260px); image-rendering: pixelated; border: 8px solid #fff; border-radius: 4px; background: #fff; }
+.lan-scanner { margin-top: 16px; }
+.lan-scanner video { display: block; width: 100%; max-height: 240px; border-radius: 4px; background: #090909; object-fit: cover; }
 .lan-end { display: block; margin: 12px auto 0; color: #aaa; }
 .auth-note { margin: 14px 0 0; color: #aaa; font-size: 9px; text-align: center; }
 .admin-modal { width: min(100%, 850px); max-height: calc(100vh - 40px); overflow-y: auto; }
