@@ -231,6 +231,8 @@ const frontendFiles = new Map([
   ["/app.js", "app.js"],
   ["/config.js", "config.js"],
   ["/styles.css", "styles.css"],
+  ["/guest-progress.mjs", "guest-progress.mjs"],
+  ["/static-bot.mjs", "static-bot.mjs"],
   ["/vendor/chess.js", "node_modules/chess.js/dist/esm/chess.js"]
 ]);
 app.get([...frontendFiles.keys()], (req, res, next) => {
