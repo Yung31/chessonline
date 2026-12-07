@@ -4,7 +4,7 @@ const path = require("node:path");
 const root = path.resolve(__dirname, "..");
 const output = path.join(root, "unpkg-package");
 const rootPackage = require(path.join(root, "package.json"));
-const frontendFiles = ["index.html", "styles.css", "app.js", "config.js"];
+const frontendFiles = ["index.html", "styles.css", "app.js", "config.js", "guest-progress.mjs", "static-bot.mjs"];
 
 fs.mkdirSync(output, { recursive: true });
 for (const file of frontendFiles) {

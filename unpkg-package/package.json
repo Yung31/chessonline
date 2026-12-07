@@ -7,6 +7,8 @@
     "styles.css",
     "app.js",
     "config.js",
+    "guest-progress.mjs",
+    "static-bot.mjs",
     "ranks"
   ]
 }

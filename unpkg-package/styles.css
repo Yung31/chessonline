@@ -259,6 +259,16 @@ footer > span b { padding-left: 4px; color: var(--green); }
 .auth-modal form input { width: 100%; min-height: 42px; padding: 0 11px; border: 1px solid #3d3d3d; border-radius: 4px; outline: 0; background: #090909; color: #eee; font-size: 11px; }
 .auth-modal form input:focus { border-color: #91b85f; }
 .auth-submit { width: 100%; margin-top: 16px; }
+.lan-modal { width: min(100%, 520px); max-height: calc(100vh - 32px); overflow-y: auto; }
+.lan-modal h2 { font-size: 39px; }
+.lan-step { margin-top: 18px; }
+.lan-step label { display: block; margin: 11px 0 6px; color: #ddd; font-size: 10px; font-weight: 700; }
+.lan-step textarea { width: 100%; min-height: 88px; resize: vertical; padding: 9px; border: 1px solid #3d3d3d; border-radius: 4px; outline: 0; background: #090909; color: #ddd; font: 9px/1.5 "IBM Plex Mono", monospace; overflow-wrap: anywhere; }
+.lan-step textarea:focus { border-color: var(--green); }
+.lan-step .auth-submit { margin-top: 10px; }
+.lan-copy { width: 100%; min-height: 36px; margin-top: 7px; font-size: 10px; }
+.lan-help { color: #aaa; font-size: 10px; line-height: 1.5; }
+.lan-end { display: block; margin: 12px auto 0; color: #aaa; }
 .auth-note { margin: 14px 0 0; color: #aaa; font-size: 9px; text-align: center; }
 .admin-modal { width: min(100%, 850px); max-height: calc(100vh - 40px); overflow-y: auto; }
 .admin-search-label, .admin-user-field { display: grid; gap: 5px; color: #aaa; font-size: 9px; font-weight: 700; }
