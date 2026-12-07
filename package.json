@@ -6,7 +6,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "prepare:unpkg": "node scripts/prepare-unpkg-package.js"
   },
   "engines": {
     "node": ">=20"

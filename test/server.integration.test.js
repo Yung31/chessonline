@@ -199,6 +199,12 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     const renderOriginResponse = await fetch(`${base}/api/health`, { headers: { Origin: renderOrigin } });
     assert.equal(renderOriginResponse.status, 200);
     assert.equal(renderOriginResponse.headers.get("access-control-allow-origin"), renderOrigin);
+    const staticClientOrigin = "https://unpkg.com";
+    const staticClientResponse = await fetch(`${base}/api/health`, {
+      headers: { Origin: staticClientOrigin }
+    });
+    assert.equal(staticClientResponse.status, 200);
+    assert.equal(staticClientResponse.headers.get("access-control-allow-origin"), staticClientOrigin);
     const preflightResponse = await fetch(`${base}/api/auth/register`, {
       method: "OPTIONS",
       headers: {

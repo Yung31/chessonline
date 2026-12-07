@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <meta name="description" content="Play online chess with ranked matchmaking and 16-player tournaments. Challenge friends and earn rank EXP.">
+  <title>ChessOnline</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./config.js"></script>
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="ChessOnline home"><span class="brand-mark">♞</span><span class="brand-wordmark">chess<span class="brand-light">online</span><i class="brand-swoosh"></i></span></a>
+      <div class="header-right">
+        <div class="live-pill"><span class="live-dot"></span><span id="online-count">0</span> Players online:</div>
+        <button class="button button-outline button-small" id="friends-toggle" type="button" aria-controls="friends-drawer" aria-expanded="false">Friends</button>
+        <button class="button button-outline button-small hidden" id="admin-open" type="button">Admin</button>
+        <div class="profile-rank hidden" id="profile-rank">
+          <img id="profile-rank-icon" class="profile-rank-icon" src="./ranks/MCC_-_Rank_1.webp" alt="">
+          <div class="profile-rank-copy">
+            <div class="profile-name-row"><strong id="profile-username"></strong><span id="profile-rank-label">Rank 1</span></div>
+            <div class="profile-xp-copy"><span id="profile-xp-label">0 / 100 EXP</span><small id="profile-win-streak"></small></div>
+            <div class="profile-xp-track"><i id="profile-xp-progress"></i></div>
+          </div>
+        </div>
+        <button class="avatar-button hidden" id="account-button" aria-label="Account menu"></button>
+        <button class="button button-outline button-small" id="open-auth">Log in</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="play-area" id="play-area">
+        <div class="section-heading">
+          <div><div class="eyebrow"><span class="eyebrow-rule"></span> PLAY ONLINE WITH MATCHMAKING</div><h2>Start a game.</h2></div>
+          <div class="time-controls" role="group" aria-label="Match time control">
+            <span class="control-label">TIME CONTROL</span>
+            <button class="time-option active" data-time-control="600000" aria-pressed="true"><span>10 + 0</span><small>Rapid</small></button>
+            <button class="time-option" data-time-control="180000" aria-pressed="false"><span>3 + 0</span><small>Blitz</small></button>
+          </div>
+        </div>
+        <div class="game-layout">
+          <div class="board-column">
+            <div class="player-bar opponent-bar">
+              <div class="player-avatar opponent-avatar" id="opponent-avatar">♟</div>
+              <img class="player-rank-icon" id="opponent-rank-icon" src="./ranks/MCC_-_Rank_1.webp" alt="Rank 1 emblem">
+              <div class="player-detail"><div class="player-name-row"><strong id="opponent-name">Opponent</strong><span class="rank-label" id="opponent-rank-label">Rank 1</span></div><span class="player-exp" id="opponent-exp">Player rank</span><span id="opponent-label">Waiting for a match</span></div>
+              <div class="player-clock" id="opponent-clock">10:00</div>
+            </div>
+            <div class="live-board-wrap"><div class="live-board" id="live-board" role="grid" aria-label="Chess game board"></div><div class="board-overlay" id="board-overlay"><span class="overlay-knight">♞</span><b>No active game</b><span>Choose a time control and find a match.</span></div></div>
+            <div class="player-bar self-bar">
+              <div class="player-avatar self-avatar" id="your-avatar">♙</div>
+              <img class="player-rank-icon" id="your-rank-icon" src="./ranks/MCC_-_Rank_1.webp" alt="Rank 1 emblem">
+              <div class="player-detail"><div class="player-name-row"><strong id="your-name">Guest</strong><span class="rank-label" id="your-rank-label">Rank 1</span></div><span class="player-exp" id="your-exp">Ranked play</span><span id="your-label">Your account</span></div>
+              <div class="player-clock" id="your-clock">10:00</div>
+            </div>
+            <div class="board-actions"><span id="board-hint">Select your playstyle.</span><button class="text-button" id="flip-board">Flip board</button><button class="text-button" id="resign-button" disabled>Resign</button></div>
+          </div>
+          <aside class="game-sidebar">
+            <div class="match-card">
+              <div class="match-card-top"><span class="section-kicker">MATCHMAKING</span><span class="match-pulse"></span></div>
+              <div class="match-icon">♞</div>
+              <h3 id="match-title">Choose your opponent.</h3>
+              <p id="match-description">Find ranked players, join a 16-player tournament, or practice against a bot.</p>
+              <button class="button button-primary match-button" id="match-button">Find online player <span class="button-arrow">↗</span></button>
+              <button class="button button-outline match-button tournament-button" id="tournament-button">Chess tournament · 16 players</button>
+              <button class="button button-outline match-button bot-button" id="bot-button">Play vs bot</button>
+              <div class="match-meta"><span id="selected-time-summary">10-minute rapid</span><span>Rank-based matchmaking</span><span>Worldwide player pool</span></div>
+            </div>
+            <div class="moves-card">
+              <div class="moves-header"><span class="section-kicker">MOVE HISTORY</span><span id="move-count">0 MOVES</span></div>
+              <div class="moves-list" id="moves-list"><div class="empty-moves"><span>♜</span><p>Moves will appear here.</p></div></div>
+              <div class="game-status" id="game-status"><span class="status-dot"></span> WAITING FOR GAME</div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="tournament-page hidden" id="tournament-page">
+        <div class="tournament-page-heading">
+          <div>
+            <div class="eyebrow"><span class="eyebrow-rule"></span> LIVE COMPETITION</div>
+            <h2>Chess tournament</h2>
+            <p>Follow your 16-player knockout bracket and current round.</p>
+          </div>
+          <button class="button button-outline button-small" id="tournament-return" type="button">Back to play</button>
+        </div>
+        <section class="tournament-menu" id="tournament-menu" aria-live="polite">
+          <div class="tournament-heading">
+            <div>
+              <span class="section-kicker">16-PLAYER KNOCKOUT</span>
+              <h3>Current bracket</h3>
+              <p id="tournament-summary">Sign in to search for a place in this bracket.</p>
+            </div>
+            <div class="tournament-heading-actions">
+              <span class="tournament-status" id="tournament-status">READY</span>
+              <button class="button button-outline button-small" id="tournament-leave" type="button">Leave search</button>
+            </div>
+          </div>
+          <div class="tournament-entrants-wrap">
+            <div class="tournament-list-heading"><span class="section-kicker">PLAYERS</span><strong id="tournament-player-count">0 / 16</strong></div>
+            <div class="tournament-entrants" id="tournament-entrants"></div>
+          </div>
+          <div class="tournament-bracket-wrap">
+            <div class="tournament-list-heading"><span class="section-kicker">BRACKET</span><span id="tournament-round-label">ROUND OF 16</span></div>
+            <div class="tournament-rounds" id="tournament-rounds"></div>
+          </div>
+        </section>
+      </section>
+
+    </main>
+    <footer><a class="brand footer-brand" href="#"><span class="brand-mark">♞</span><span class="brand-wordmark">chess<span class="brand-light">online</span><i class="brand-swoosh"></i></span></a><span>ONLINE CHESS · RAPID · BLITZ</span><span>CHESSONLINE <b>♟</b></span><button class="footer-admin hidden" id="admin-footer-open" type="button">Admin controls</button></footer>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="drawer-backdrop hidden" id="friends-drawer-backdrop"></div>
+  <aside class="friends-drawer" id="friends-drawer" aria-label="Friends sidebar" aria-hidden="true">
+    <div class="drawer-header">
+      <div><span class="section-kicker">COMMUNITY</span><h2>Friends</h2></div>
+      <button class="modal-close" id="friends-drawer-close" type="button" aria-label="Close friends sidebar">×</button>
+    </div>
+    <form class="drawer-search" id="drawer-friend-form">
+      <label for="drawer-friend-username">Add by username</label>
+      <div class="drawer-search-row">
+        <input id="drawer-friend-username" name="username" type="search" autocomplete="off" placeholder="Search username" required>
+        <button class="button button-primary" type="submit">Add</button>
+      </div>
+    </form>
+    <div class="drawer-section"><h3>Friends <span id="friend-count">0</span></h3><div class="friends-rows" id="drawer-friends-list"></div></div>
+    <div class="drawer-section"><h3>Incoming requests <span id="incoming-count">0</span></h3><div id="drawer-incoming-requests"></div></div>
+    <div class="drawer-section"><h3>Sent requests <span id="outgoing-count">0</span></h3><div id="drawer-outgoing-requests"></div></div>
+  </aside>
+  <div class="progress-notification hidden" id="progress-notification" role="status" aria-live="polite">
+    <img class="progress-notification-icon" id="progress-rank-icon" src="./ranks/MCC_-_Rank_1.webp" alt="Rank 1 emblem">
+    <div class="progress-notification-copy">
+      <div class="progress-notification-heading"><strong id="progress-rank-label">Rank 1</strong><small id="progress-mode-label">ONLINE</small></div>
+      <span id="progress-xp-label">0 / 100 EXP to next rank</span>
+      <div class="progress-notification-track"><i id="progress-xp-progress"></i></div>
+    </div>
+  </div>
+  <div class="modal-backdrop hidden" id="modal-backdrop">
+    <section class="auth-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <button class="modal-close" id="modal-close" aria-label="Close dialog">×</button>
+      <div class="modal-brand">♞</div><div class="eyebrow"><span class="eyebrow-rule"></span> CHESSONLINE ACCOUNT</div>
+      <h2 id="modal-title">Create an<br><span class="headline-accent">account.</span></h2>
+      <p class="modal-intro" id="auth-intro">Save your rank, find matches, and manage your friends.</p>
+      <div class="auth-tabs"><button class="auth-tab active" data-mode="register">Create account</button><button class="auth-tab" data-mode="login">Sign in</button></div>
+      <form id="auth-form"><label for="username">Username</label><input id="username" name="username" autocomplete="username" minlength="3" maxlength="18" placeholder="e.g. knightowl" required><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="At least 8 characters" required><div class="optional-email-field" id="signup-email-field"><label for="signup-email">Recovery email <span>(optional)</span></label><input id="signup-email" name="email" type="email" autocomplete="email" placeholder="you@example.com"><small>Verify it to recover your account if you forget your password.</small></div><button class="button button-primary auth-submit" id="auth-submit" type="submit">Create account <span class="button-arrow">↗</span></button></form>
+      <div class="auth-links"><button class="text-button" id="forgot-username-open" type="button">Forgot username?</button><button class="text-button" id="forgot-password-open" type="button">Forgot password?</button></div>
+      <p class="auth-note">Every account starts at Rank 1.</p>
+    </section>
+  </div>
+  <div class="modal-backdrop hidden" id="recovery-modal-backdrop">
+    <section class="auth-modal recovery-modal" role="dialog" aria-modal="true" aria-labelledby="recovery-title">
+      <button class="modal-close" id="recovery-close" aria-label="Close dialog">×</button>
+      <div class="modal-brand">♙</div><div class="eyebrow"><span class="eyebrow-rule"></span> ACCOUNT RECOVERY</div>
+      <h2 id="recovery-title">Recover your<br><span class="headline-accent">account.</span></h2>
+      <p class="modal-intro" id="recovery-intro">We’ll send a recovery link to your verified email address.</p>
+      <form id="forgot-username-form" class="recovery-form hidden"><label for="forgot-username-email">Verified email address</label><input id="forgot-username-email" name="email" type="email" autocomplete="email" required><button class="button button-primary auth-submit" type="submit">Send username <span class="button-arrow">↗</span></button></form>
+      <form id="forgot-password-form" class="recovery-form hidden"><label for="forgot-password-username">Username</label><input id="forgot-password-username" name="username" autocomplete="username" required><label for="forgot-password-email">Verified email address</label><input id="forgot-password-email" name="email" type="email" autocomplete="email" required><button class="button button-primary auth-submit" type="submit">Send reset link <span class="button-arrow">↗</span></button></form>
+      <form id="reset-password-form" class="recovery-form hidden"><label for="reset-password">New password</label><input id="reset-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required><button class="button button-primary auth-submit" type="submit">Reset password <span class="button-arrow">↗</span></button></form>
+    </section>
+  </div>
+  <div class="modal-backdrop hidden" id="account-modal-backdrop">
+    <section class="auth-modal account-modal" role="dialog" aria-modal="true" aria-labelledby="account-modal-title">
+      <button class="modal-close" id="account-modal-close" aria-label="Close dialog">×</button>
+      <div class="modal-brand">♞</div><div class="eyebrow"><span class="eyebrow-rule"></span> ACCOUNT SETTINGS</div>
+      <h2 id="account-modal-title">Your<br><span class="headline-accent">account.</span></h2>
+      <p class="modal-intro" id="account-email-status"></p>
+      <form id="account-email-form"><label for="account-email">Recovery email</label><input id="account-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required><button class="button button-primary auth-submit" type="submit">Send verification link <span class="button-arrow">↗</span></button></form>
+      <button class="button button-outline signout-button" id="signout-button" type="button">Sign out</button>
+    </section>
+  </div>
+  <div class="modal-backdrop hidden" id="challenge-modal-backdrop">
+    <section class="auth-modal challenge-modal" role="dialog" aria-modal="true" aria-labelledby="challenge-title">
+      <div class="modal-brand">♞</div><div class="eyebrow"><span class="eyebrow-rule"></span> FRIEND CHALLENGE</div>
+      <h2 id="challenge-title">A game<br><span class="headline-accent">awaits.</span></h2>
+      <p class="modal-intro" id="challenge-message"></p>
+      <div class="challenge-actions"><button class="button button-outline" id="challenge-decline" type="button">Decline</button><button class="button button-primary" id="challenge-accept" type="button">Accept <span class="button-arrow">↗</span></button></div>
+    </section>
+  </div>
+  <div class="modal-backdrop hidden" id="admin-key-modal-backdrop">
+    <section class="auth-modal admin-key-modal" role="dialog" aria-modal="true" aria-labelledby="admin-key-title">
+      <button class="modal-close" id="admin-key-close" aria-label="Close dialog">×</button>
+      <div class="modal-brand">♞</div><div class="eyebrow"><span class="eyebrow-rule"></span> ADMIN ACCESS</div>
+      <h2 id="admin-key-title">Enter the<br><span class="headline-accent">admin key.</span></h2>
+      <p class="modal-intro">Verify your admin key to manage player ranks.</p>
+      <form id="admin-key-form">
+        <label for="admin-access-key">Admin key</label>
+        <input id="admin-access-key" name="key" type="password" autocomplete="current-password" required>
+        <button class="button button-primary auth-submit" id="admin-key-submit" type="submit">Continue <span class="button-arrow">↗</span></button>
+      </form>
+    </section>
+  </div>
+  <div class="modal-backdrop hidden" id="admin-modal-backdrop">
+    <section class="auth-modal admin-modal" role="dialog" aria-modal="true" aria-labelledby="admin-modal-title">
+      <button class="modal-close" id="admin-modal-close" aria-label="Close dialog">×</button>
+      <div class="modal-brand">♞</div><div class="eyebrow"><span class="eyebrow-rule"></span> ADMINISTRATION</div>
+      <h2 id="admin-modal-title">Manage<br><span class="headline-accent">players.</span></h2>
+      <p class="modal-intro">Set a rank to its minimum EXP, or set EXP directly to recalculate rank.</p>
+      <label class="admin-search-label" for="admin-search">Find a player</label>
+      <input class="admin-search" id="admin-search" type="search" autocomplete="off" placeholder="Search usernames">
+      <div class="admin-users" id="admin-users" aria-live="polite"></div>
+    </section>
+  </div>
+  <script src="https://unpkg.com/socket.io-client@4.8.1/dist/socket.io.min.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

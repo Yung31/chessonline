@@ -29,11 +29,11 @@ if (!JWT_SECRET || JWT_SECRET.length < 32) {
 }
 const ADMIN_ACCESS_KEY = process.env.ADMIN_ACCESS_KEY || "";
 const ADMIN_USERNAME = normalizeUsername((process.env.ADMIN_USERNAME || "").trim());
-const CLIENT_ORIGINS = (process.env.CLIENT_ORIGIN || "")
+const CONFIGURED_CLIENT_ORIGINS = (process.env.CLIENT_ORIGIN || "")
   .split(",")
   .map((origin) => origin.trim())
   .filter(Boolean);
-for (const origin of CLIENT_ORIGINS) {
+for (const origin of CONFIGURED_CLIENT_ORIGINS) {
   let parsedClientOrigin;
   try {
     parsedClientOrigin = new URL(origin);
@@ -44,9 +44,12 @@ for (const origin of CLIENT_ORIGINS) {
     throw new Error("CLIENT_ORIGIN must be an absolute origin without a path.");
   }
 }
-if (CLIENT_ORIGINS.length === 0 && process.env.NODE_ENV === "production") {
+if (CONFIGURED_CLIENT_ORIGINS.length === 0 && process.env.NODE_ENV === "production") {
   throw new Error("Set CLIENT_ORIGIN to the deployed frontend origin in production.");
 }
+const CLIENT_ORIGINS = CONFIGURED_CLIENT_ORIGINS.length
+  ? [...new Set([...CONFIGURED_CLIENT_ORIGINS, "https://unpkg.com"])]
+  : [];
 const SMTP_HOST = (process.env.SMTP_HOST || "").trim();
 const SMTP_PORT = Number(process.env.SMTP_PORT || 587);
 const SMTP_USER = process.env.SMTP_USER || "";
@@ -65,7 +68,7 @@ const mailTransport = SMTP_HOST && SMTP_FROM && Number.isInteger(SMTP_PORT) && S
     ...(SMTP_USER ? { auth: { user: SMTP_USER, pass: SMTP_PASS } } : {})
   })
   : null;
-const configuredFrontendUrl = process.env.FRONTEND_URL || CLIENT_ORIGINS[0] || `http://localhost:${PORT}`;
+const configuredFrontendUrl = process.env.FRONTEND_URL || CONFIGURED_CLIENT_ORIGINS[0] || `http://localhost:${PORT}`;
 const FRONTEND_URL = new URL(configuredFrontendUrl);
 if (!["http:", "https:"].includes(FRONTEND_URL.protocol)) {
   throw new Error("FRONTEND_URL must use HTTP or HTTPS.");

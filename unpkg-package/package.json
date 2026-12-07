@@ -1,0 +1,12 @@
+{
+  "name": "chessonline-static-client",
+  "version": "1.0.0",
+  "description": "ChessOnline browser frontend",
+  "files": [
+    "index.html",
+    "styles.css",
+    "app.js",
+    "config.js",
+    "ranks"
+  ]
+}
