@@ -1,15 +1,59 @@
 const API_URL = window.CHESS_API_URL || window.location.origin;
-const { Chess } = await import(new URL("/vendor/chess.js", API_URL));
+const [{ Chess }, { chooseBotMove }, { rankForExperience, experienceForResult }] = await Promise.all([
+  import("https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm"),
+  import("./static-bot.mjs"),
+  import("./guest-progress.mjs")
+]);
+const GUEST_STORAGE_KEY = "chessonline-guest-progress";
 const PIECES = {
   w: { k: "♔", q: "♕", r: "♖", b: "♗", n: "♘", p: "♙" },
   b: { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" }
 };
 const $ = (selector) => document.querySelector(selector);
+let guestStorageWarning = null;
+
+function createGuestAccount() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(GUEST_STORAGE_KEY) || "{}");
+    const experience = Number.isSafeInteger(saved.experience) && saved.experience >= 0
+      ? saved.experience
+      : 0;
+    const winStreak = Number.isSafeInteger(saved.winStreak) && saved.winStreak >= 0
+      ? saved.winStreak
+      : 0;
+    return {
+      username: "Guest",
+      isGuest: true,
+      experience,
+      rank: rankForExperience(experience),
+      winStreak,
+      botExperience: 0,
+      botRank: rankForExperience(0)
+    };
+  } catch (error) {
+    guestStorageWarning = error;
+    console.error("Could not load saved guest progression.", error);
+    return {
+      username: "Guest",
+      isGuest: true,
+      experience: 0,
+      rank: rankForExperience(0),
+      winStreak: 0,
+      botExperience: 0,
+      botRank: rankForExperience(0)
+    };
+  }
+}
+
 const state = {
   token: localStorage.getItem("chessonline-token"),
   adminKey: null,
-  account: null,
+  account: createGuestAccount(),
   socket: null,
+  peerConnection: null,
+  dataChannel: null,
+  lanRole: null,
+  lanReady: false,
   chess: null,
   gameId: null,
   mode: "online",
@@ -318,7 +362,8 @@ function selectSquare(square) {
 }
 
 function requestMove(from, to) {
-  if (!state.gameId || state.pendingMove || (state.mode !== "bot" && !state.socket)) return;
+  if (!state.gameId || state.pendingMove ||
+    (!["bot", "bot-local", "lan"].includes(state.mode) && !state.socket)) return;
   const movingPiece = state.chess.get(from);
   let promotion;
   if (movingPiece?.type === "p" && (to.endsWith("8") || to.endsWith("1"))) {
@@ -334,12 +379,145 @@ function requestMove(from, to) {
   state.selected = null;
   state.legal = [];
   renderBoard();
+  if (state.mode === "bot-local" || state.mode === "lan") {
+    playLocalMove(from, to, promotion);
+    return;
+  }
   if (state.mode === "bot") {
     playBotMove(from, to, promotion);
     return;
   }
   state.socket.emit("game:move", { gameId: state.gameId, from, to, promotion });
   setTimeout(() => { state.pendingMove = false; }, 1200);
+}
+
+function updateLocalPosition(move) {
+  state.lastMove = move;
+  state.moveHistory = state.chess.history();
+  state.selected = null;
+  state.legal = [];
+  renderBoard({ animateMove: move });
+  renderMoves();
+}
+
+function localGameOutcome() {
+  if (state.chess.isCheckmate()) {
+    const losingColor = state.chess.turn() === (state.color === "white" ? "w" : "b");
+    return losingColor ? "loss" : "win";
+  }
+  return "draw";
+}
+
+function finishLocalBotGame(outcome, reason) {
+  const previousRank = state.account.rank.level;
+  const opponentRank = state.opponent?.rank?.level || 1;
+  const result = experienceForResult(
+    outcome,
+    state.account.rank.level,
+    opponentRank,
+    state.account.winStreak
+  );
+  state.account = {
+    ...state.account,
+    experience: state.account.experience + result.experience,
+    winStreak: result.winStreak
+  };
+  state.account.rank = rankForExperience(state.account.experience);
+  try {
+    localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify({
+      experience: state.account.experience,
+      winStreak: state.account.winStreak
+    }));
+  } catch (error) {
+    console.error("Could not save guest progression.", error);
+    toast("Your game finished, but guest progression could not be saved in this browser.");
+  }
+  state.gameId = null;
+  state.mode = "online";
+  state.progressMode = "online";
+  state.pendingMove = false;
+  const headline = outcome === "win" ? "You beat the bot!" : outcome === "draw" ? "Draw game." : "Bot game over.";
+  $("#match-title").textContent = headline;
+  $("#match-description").textContent = `${reason} · +${result.experience} EXP`;
+  $("#match-button").disabled = false;
+  $("#match-button").innerHTML = 'Find online player <span class="button-arrow">↗</span>';
+  $("#bot-button").disabled = false;
+  $("#bot-button").textContent = "Play vs bot";
+  $("#resign-button").disabled = true;
+  $("#board-hint").textContent = headline;
+  setGameStatus(`BOT GAME · ${outcome.toUpperCase()}`);
+  updatePlayerBars();
+  showProgressNotification();
+  updateTimeControl();
+  const rankUp = state.account.rank.level > previousRank;
+  toast(`${headline} +${result.experience} EXP${rankUp ? ` · Rank ${state.account.rank.level}` : ""}`);
+}
+
+function finishLanGame(message, peerMessage = null) {
+  if (peerMessage) sendLanMessage(peerMessage);
+  state.gameId = null;
+  state.mode = "online";
+  state.pendingMove = false;
+  $("#match-title").textContent = message;
+  $("#match-description").textContent = "LAN games do not change online account progression.";
+  $("#match-button").disabled = false;
+  $("#match-button").innerHTML = 'Find online player <span class="button-arrow">↗</span>';
+  $("#bot-button").disabled = false;
+  $("#bot-button").textContent = "Play vs bot";
+  $("#resign-button").disabled = true;
+  $("#board-hint").textContent = message;
+  setGameStatus("LAN GAME COMPLETE");
+  updatePlayerBars();
+  closeLanSession();
+  updateTimeControl();
+}
+
+async function playLocalMove(from, to, promotion) {
+  try {
+    const move = state.chess.move({ from, to, ...(promotion ? { promotion } : {}) });
+    if (!move) throw new Error("That move is not legal.");
+    updateLocalPosition(move);
+    state.pendingMove = false;
+
+    if (state.mode === "lan") {
+      if (!sendLanMessage({ type: "move", from, to, promotion })) return;
+      if (state.chess.isGameOver()) {
+        finishLanGame(state.chess.isCheckmate() ? "Checkmate." : "The game is a draw.");
+      } else {
+        $("#board-hint").textContent = "Opponent’s turn.";
+      }
+      return;
+    }
+
+    if (state.chess.isGameOver()) {
+      finishLocalBotGame(localGameOutcome(), state.chess.isCheckmate() ? "Checkmate." : "The game is a draw.");
+      return;
+    }
+
+    $("#board-hint").textContent = "The bot is thinking…";
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (state.mode !== "bot-local" || !state.gameId) return;
+    const botMove = chooseBotMove(state.chess);
+    if (!botMove) {
+      finishLocalBotGame("draw", "The game is a draw.");
+      return;
+    }
+    const playedBotMove = state.chess.move({
+      from: botMove.from,
+      to: botMove.to,
+      ...(botMove.promotion ? { promotion: botMove.promotion } : {})
+    });
+    updateLocalPosition(playedBotMove);
+    if (state.chess.isGameOver()) {
+      finishLocalBotGame(localGameOutcome(), state.chess.isCheckmate() ? "Checkmate." : "The game is a draw.");
+    } else {
+      $("#board-hint").textContent = state.chess.isCheck() ? "You’re in check. Find a safe move." : "Your move.";
+    }
+  } catch (error) {
+    state.pendingMove = false;
+    toast(error.message);
+    renderBoard();
+  }
 }
 
 async function playBotMove(from, to, promotion) {
@@ -400,7 +578,8 @@ async function startBotGame() {
     state.botAfterAuth = true;
     return setAuthModal(true);
   }
-  if (state.gameId || state.queuedAt || ["searching", "playing"].includes(state.tournament?.status)) {
+  if (state.account.isGuest) return startLocalBotGame();
+  if (state.gameId || state.peerConnection || state.queuedAt || ["searching", "playing"].includes(state.tournament?.status)) {
     return toast("Finish or leave your current game or tournament before starting a bot game.");
   }
   const button = $("#bot-button");
@@ -446,6 +625,49 @@ async function startBotGame() {
   }
 }
 
+function startLocalBotGame() {
+  if (state.gameId || state.peerConnection || state.queuedAt || ["searching", "playing"].includes(state.tournament?.status)) {
+    return toast("Finish or leave your current game or tournament before starting a bot game.");
+  }
+  state.gameId = `guest-bot-${Date.now()}`;
+  state.mode = "bot-local";
+  state.progressMode = "online";
+  state.color = "white";
+  state.orientation = "white";
+  state.opponent = {
+    username: "Chess Bot",
+    experience: 0,
+    rank: rankForExperience(0)
+  };
+  state.chess = new Chess();
+  state.lastMove = null;
+  state.moveHistory = [];
+  state.pendingMove = false;
+  state.selected = null;
+  state.legal = [];
+  boardElement.classList.remove("board-flipped");
+  overlay.classList.add("hidden");
+  $("#match-title").textContent = "Playing Chess Bot.";
+  $("#match-description").textContent = "Your rank and EXP are saved on this device.";
+  $("#match-button").disabled = true;
+  $("#match-button").textContent = "Bot game in progress";
+  $("#bot-button").disabled = true;
+  $("#bot-button").textContent = "Bot game in progress";
+  $("#resign-button").disabled = false;
+  $("#your-clock").textContent = "∞";
+  $("#opponent-clock").textContent = "∞";
+  const meta = document.querySelectorAll(".match-meta span");
+  meta[1].textContent = "Guest rank · saved locally";
+  meta[2].textContent = "Offline chess bot";
+  $("#board-hint").textContent = "Your move.";
+  updatePlayerBars();
+  renderBoard();
+  renderMoves();
+  setGameStatus("BOT GAME IN PROGRESS", true);
+  updateTimeControl();
+  $("#play-area").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 function setClock(element, milliseconds) {
   const safe = Math.max(0, Math.ceil(milliseconds / 1000));
   element.textContent = `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, "0")}`;
@@ -461,14 +683,16 @@ function updateClocks(clocks) {
 
 function updatePlayerBars() {
   $("#your-name").textContent = state.account?.username || "Guest";
-  const botProgress = state.progressMode === "bot";
+  const botProgress = state.progressMode === "bot" && !state.account?.isGuest;
   const experience = botProgress ? state.account?.botExperience : state.account?.experience;
   const rank = botProgress ? state.account?.botRank : state.account?.rank;
   $("#your-exp").textContent = state.account
-    ? `${experience.toLocaleString()} ${botProgress ? "BOT " : ""}EXP`
+    ? `${experience.toLocaleString()} ${botProgress ? "BOT " : ""}EXP${state.account.isGuest ? " · local" : ""}`
     : "Ranked play";
   $("#your-avatar").textContent = state.account?.username.slice(0, 1).toUpperCase() || "G";
-  $("#your-label").textContent = state.gameId ? `${state.color === "white" ? "White" : "Black"} · You` : "Your account";
+  $("#your-label").textContent = state.gameId
+    ? `${state.color === "white" ? "White" : "Black"} · You`
+    : state.account?.isGuest ? "Local guest" : "Your account";
   $("#opponent-name").textContent = state.opponent?.username || "Opponent";
   $("#opponent-exp").textContent = state.opponent ? `${state.opponent.experience.toLocaleString()} EXP` : "Player rank";
   $("#opponent-avatar").textContent = state.opponent?.username.slice(0, 1).toUpperCase() || "—";
@@ -486,9 +710,14 @@ function updateRankBadge(prefix, account) {
   image.classList.toggle("hidden", !rank);
   label.classList.toggle("hidden", !rank);
   if (!rank) return;
-  image.src = new URL(rank.image, API_URL).href;
+  image.src = rankImageUrl(rank);
   image.alt = `${rank.name} emblem`;
   label.textContent = rank.name;
+}
+
+function rankImageUrl(rank) {
+  const baseUrl = state.account?.isGuest || state.mode === "lan" ? window.location.href : API_URL;
+  return new URL(rank.image, baseUrl).href;
 }
 
 function updateProfileRank() {
@@ -499,7 +728,7 @@ function updateProfileRank() {
   }
   const rank = state.account.rank;
   profile.classList.remove("hidden");
-  $("#profile-rank-icon").src = new URL(rank.image, API_URL).href;
+  $("#profile-rank-icon").src = rankImageUrl(rank);
   $("#profile-rank-icon").alt = `${rank.name} emblem`;
   $("#profile-username").textContent = state.account.username;
   $("#profile-rank-label").textContent = rank.name;
@@ -521,14 +750,14 @@ function updateProgressNotification() {
     clearTimeout(state.progressNotificationTimer);
     return;
   }
-  const botProgress = state.progressMode === "bot";
+  const botProgress = state.progressMode === "bot" && !state.account.isGuest;
   const experience = botProgress ? state.account.botExperience : state.account.experience;
   const rank = botProgress ? state.account.botRank : state.account.rank;
   const icon = $("#progress-rank-icon");
-  icon.src = new URL(rank.image, API_URL).href;
+  icon.src = rankImageUrl(rank);
   icon.alt = `${rank.name} emblem`;
   $("#progress-rank-label").textContent = rank.name;
-  $("#progress-mode-label").textContent = botProgress ? "BOT RANK" : "ONLINE RANK";
+  $("#progress-mode-label").textContent = state.account.isGuest ? "GUEST RANK" : botProgress ? "BOT RANK" : "ONLINE RANK";
   $("#progress-xp-label").textContent = rank.maxed
     ? `${experience.toLocaleString()} EXP · MAX RANK`
     : `${rank.currentXp.toLocaleString()} / ${rank.xpToNext.toLocaleString()} EXP to next rank`;
@@ -554,11 +783,13 @@ function updateTimeControl() {
     const active = Number(option.dataset.timeControl) === state.timeControl;
     option.classList.toggle("active", active);
     option.setAttribute("aria-pressed", String(active));
-    option.disabled = !!state.queuedAt || !!state.gameId ||
+    option.disabled = !!state.queuedAt || !!state.gameId || !!state.peerConnection ||
       ["searching", "playing"].includes(state.tournament?.status);
   });
   const minutes = state.timeControl / 60_000;
-  $("#selected-time-summary").textContent = minutes === 3 ? "3-minute blitz" : "10-minute rapid";
+  $("#selected-time-summary").textContent = state.mode === "lan" && state.gameId
+    ? "Untimed LAN"
+    : minutes === 3 ? "3-minute blitz" : "10-minute rapid";
   if (!state.gameId) {
     const clock = `${minutes}:00`;
     $("#your-clock").textContent = clock;
@@ -792,7 +1023,7 @@ function setMatchmaking(queued) {
   botButton.disabled = queued || !!state.gameId || tournamentActive;
   if (!queued && !state.gameId && !tournamentActive) {
     $("#match-title").textContent = "Choose your opponent.";
-    $("#match-description").textContent = "Find ranked players, join a 16-player tournament, or practice against a bot.";
+    $("#match-description").textContent = "Find ranked players, practice against the bot, or play directly with someone on your network.";
     const meta = document.querySelectorAll(".match-meta span");
     meta[1].textContent = "Rank-based matchmaking";
     meta[2].textContent = "Worldwide player pool";
@@ -844,6 +1075,255 @@ function resetGame() {
   updateTimeControl();
   renderBoard();
   setGameStatus("WAITING FOR GAME");
+}
+
+function setLanModal(open) {
+  $("#lan-modal-backdrop").classList.toggle("hidden", !open);
+}
+
+function showLanStep(step) {
+  document.querySelectorAll(".lan-step").forEach((section) => {
+    section.classList.toggle("hidden", section.dataset.lanStep !== step);
+  });
+}
+
+function parseLanDescription(value, expectedType) {
+  let description;
+  try {
+    description = JSON.parse(value);
+  } catch {
+    throw new Error("Paste the complete session code from the other player.");
+  }
+  if (description?.type !== expectedType || typeof description.sdp !== "string" || description.sdp.length > 150_000) {
+    throw new Error(`That session code is not a valid ${expectedType}.`);
+  }
+  return description;
+}
+
+function waitForIceGathering(peer) {
+  if (peer.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      peer.removeEventListener("icegatheringstatechange", onStateChange);
+      reject(new Error("Could not prepare a LAN session code. Try again on a secure connection."));
+    }, 20_000);
+    function onStateChange() {
+      if (peer.iceGatheringState !== "complete") return;
+      clearTimeout(timeout);
+      peer.removeEventListener("icegatheringstatechange", onStateChange);
+      resolve();
+    }
+    peer.addEventListener("icegatheringstatechange", onStateChange);
+  });
+}
+
+function sendLanMessage(message) {
+  if (state.dataChannel?.readyState !== "open") {
+    toast("The LAN connection is not open.");
+    return false;
+  }
+  state.dataChannel.send(JSON.stringify(message));
+  return true;
+}
+
+function startLanGame() {
+  if (!state.lanReady || state.gameId) return;
+  state.gameId = `lan-${Date.now()}`;
+  state.mode = "lan";
+  state.progressMode = "online";
+  state.color = state.lanRole === "host" ? "white" : "black";
+  state.orientation = state.color;
+  state.opponent = { username: "LAN Player", experience: 0, rank: rankForExperience(0) };
+  state.chess = new Chess();
+  state.lastMove = null;
+  state.moveHistory = [];
+  state.pendingMove = false;
+  state.selected = null;
+  state.legal = [];
+  boardElement.classList.toggle("board-flipped", state.color === "black");
+  overlay.classList.add("hidden");
+  $("#match-title").textContent = "LAN game connected.";
+  $("#match-description").textContent = "Peer-to-peer game · untimed · no backend connection.";
+  $("#match-button").disabled = true;
+  $("#match-button").textContent = "LAN game in progress";
+  $("#bot-button").disabled = true;
+  $("#bot-button").textContent = "LAN game in progress";
+  $("#resign-button").disabled = false;
+  $("#your-clock").textContent = "∞";
+  $("#opponent-clock").textContent = "∞";
+  const meta = document.querySelectorAll(".match-meta span");
+  meta[1].textContent = "Direct peer-to-peer";
+  meta[2].textContent = "Same-network · untimed";
+  $("#board-hint").textContent = state.color === "white" ? "Your move." : "Opponent’s turn.";
+  updatePlayerBars();
+  renderBoard();
+  renderMoves();
+  setGameStatus("LAN GAME IN PROGRESS", true);
+  updateTimeControl();
+  $("#play-area").scrollIntoView({ behavior: "smooth", block: "start" });
+  sendLanMessage({
+    type: "hello",
+    username: state.account?.username || "Guest",
+    experience: state.account?.experience || 0
+  });
+}
+
+function handleLanMessage(event) {
+  let message;
+  try {
+    message = JSON.parse(event.data);
+  } catch {
+    toast("Received an invalid message from the LAN player.");
+    return;
+  }
+  if (message?.type === "hello") {
+    const experience = Number.isSafeInteger(message.experience) && message.experience >= 0
+      ? message.experience
+      : 0;
+    state.opponent = {
+      username: typeof message.username === "string" ? message.username.slice(0, 18) : "LAN Player",
+      experience,
+      rank: rankForExperience(experience)
+    };
+    updatePlayerBars();
+    return;
+  }
+  if (message?.type === "resign") {
+    finishLanGame("Your opponent resigned.");
+    return;
+  }
+  if (message?.type === "game-over") {
+    finishLanGame(message.reason === "checkmate" ? "Your opponent won by checkmate." : "The game is a draw.");
+    return;
+  }
+  if (message?.type !== "move" || state.mode !== "lan" || !state.gameId) return;
+  if (typeof message.from !== "string" || typeof message.to !== "string" ||
+    state.chess.turn() === (state.color === "white" ? "w" : "b")) {
+    toast("Received an out-of-turn or invalid LAN move.");
+    return;
+  }
+  try {
+    const move = state.chess.move({
+      from: message.from,
+      to: message.to,
+      ...(typeof message.promotion === "string" ? { promotion: message.promotion } : {})
+    });
+    if (!move) throw new Error("Received an illegal move from the LAN player.");
+    updateLocalPosition(move);
+    if (state.chess.isGameOver()) {
+      finishLanGame(state.chess.isCheckmate() ? "Checkmate." : "The game is a draw.");
+    } else {
+      $("#board-hint").textContent = state.chess.isCheck() ? "You’re in check. Find a safe move." : "Your move.";
+    }
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function attachLanDataChannel(channel) {
+  state.dataChannel = channel;
+  channel.addEventListener("open", () => {
+    state.lanReady = true;
+    startLanGame();
+    setLanModal(false);
+    toast("LAN game connected directly.");
+  });
+  channel.addEventListener("message", handleLanMessage);
+  channel.addEventListener("close", () => {
+    if (state.mode === "lan" && state.gameId) finishLanGame("LAN connection closed.");
+  });
+  channel.addEventListener("error", () => toast("The LAN connection encountered an error."));
+}
+
+function createLanPeer(role) {
+  if (!window.isSecureContext || !window.RTCPeerConnection) {
+    throw new Error("LAN play requires an HTTPS page or localhost with WebRTC support.");
+  }
+  state.lanRole = role;
+  state.lanReady = false;
+  const peer = new RTCPeerConnection({ iceServers: [] });
+  state.peerConnection = peer;
+  peer.addEventListener("connectionstatechange", () => {
+    if (peer.connectionState === "failed") {
+      toast("Could not connect on this network. Confirm both players are on the same LAN and retry.");
+      closeLanSession();
+    }
+  });
+  if (role === "host") {
+    attachLanDataChannel(peer.createDataChannel("chess", { ordered: true }));
+  } else {
+    peer.addEventListener("datachannel", (event) => attachLanDataChannel(event.channel), { once: true });
+  }
+  return peer;
+}
+
+function closeLanSession() {
+  const channel = state.dataChannel;
+  const peer = state.peerConnection;
+  state.dataChannel = null;
+  state.peerConnection = null;
+  state.lanReady = false;
+  state.lanRole = null;
+  if (channel && channel.readyState !== "closed") channel.close();
+  if (peer && peer.signalingState !== "closed") peer.close();
+}
+
+async function createLanOffer() {
+  if (state.gameId || state.queuedAt || state.peerConnection) return toast("Finish your current game or LAN session first.");
+  try {
+    closeLanSession();
+    setLanModal(true);
+    showLanStep("host");
+    $("#lan-host-status").textContent = "Preparing a direct connection…";
+    const peer = createLanPeer("host");
+    await peer.setLocalDescription(await peer.createOffer());
+    await waitForIceGathering(peer);
+    $("#lan-offer").value = JSON.stringify(peer.localDescription);
+    $("#lan-host-status").textContent = "Share this code with the other player.";
+  } catch (error) {
+    closeLanSession();
+    $("#lan-host-status").textContent = error.message;
+    toast(error.message);
+  }
+}
+
+async function createLanAnswer() {
+  const offer = $("#lan-remote-offer").value.trim();
+  try {
+    closeLanSession();
+    showLanStep("answer");
+    $("#lan-answer-status").textContent = "Preparing a direct connection…";
+    const peer = createLanPeer("join");
+    await peer.setRemoteDescription(parseLanDescription(offer, "offer"));
+    await peer.setLocalDescription(await peer.createAnswer());
+    await waitForIceGathering(peer);
+    $("#lan-answer").value = JSON.stringify(peer.localDescription);
+    $("#lan-answer-status").textContent = "Send this answer code back to the host.";
+  } catch (error) {
+    closeLanSession();
+    showLanStep("join");
+    toast(error.message);
+  }
+}
+
+async function connectLanHost() {
+  try {
+    if (!state.peerConnection || state.lanRole !== "host") throw new Error("Create a LAN session first.");
+    await state.peerConnection.setRemoteDescription(parseLanDescription($("#lan-remote-answer").value.trim(), "answer"));
+    $("#lan-host-status").textContent = "Answer received. Connecting directly…";
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function copyLanCode(selector) {
+  try {
+    await navigator.clipboard.writeText($(selector).value);
+    toast("Session code copied.");
+  } catch (error) {
+    console.error("Could not copy the LAN session code.", error);
+    toast("Could not copy the code. Select and copy it manually.");
+  }
 }
 
 function setUpSocket() {
@@ -1239,7 +1719,7 @@ function signOut() {
   state.socket?.disconnect();
   state.socket = null;
   state.token = null;
-  state.account = null;
+  state.account = createGuestAccount();
   state.friends = [];
   state.incomingFriends = [];
   state.outgoingFriends = [];
@@ -1249,6 +1729,7 @@ function signOut() {
   state.queueAfterAuth = false;
   state.tournamentAfterAuth = false;
   state.gameId = null;
+  closeLanSession();
   renderTournament(null);
   localStorage.removeItem("chessonline-token");
   $("#account-modal-backdrop").classList.add("hidden");
@@ -1361,11 +1842,11 @@ async function verifyAdminKey(event) {
 }
 
 function startQueue() {
-  if (!state.account) {
+  if (!state.account || state.account.isGuest) {
     state.queueAfterAuth = true;
     return setAuthModal(true);
   }
-  if (state.gameId || ["searching", "playing"].includes(state.tournament?.status)) {
+  if (state.gameId || state.peerConnection || ["searching", "playing"].includes(state.tournament?.status)) {
     return toast("Finish or leave your current game or tournament before matchmaking again.");
   }
   state.mode = "online";
@@ -1384,7 +1865,7 @@ function startQueue() {
 }
 
 function startTournamentQueue() {
-  if (!state.account) {
+  if (!state.account || state.account.isGuest) {
     state.tournamentAfterAuth = true;
     renderTournament(emptyTournamentLobby(), {
       statusLabel: "SIGN IN",
@@ -1393,7 +1874,7 @@ function startTournamentQueue() {
     });
     return setAuthModal(true);
   }
-  if (state.gameId || state.queuedAt) {
+  if (state.gameId || state.peerConnection || state.queuedAt) {
     return toast("Finish or leave your current game before joining a tournament.");
   }
   if (state.tournamentJoinPending) return toast("Connecting to tournament matchmaking…");
@@ -1467,6 +1948,26 @@ $("#challenge-accept").addEventListener("click", () => {
 $("#match-button").addEventListener("click", () => {
   if (state.queuedAt) { state.socket?.emit("match:leave"); setMatchmaking(false); }
   else startQueue();
+});
+$("#lan-host-button").addEventListener("click", createLanOffer);
+$("#lan-join-button").addEventListener("click", () => {
+  $("#lan-remote-offer").value = "";
+  $("#lan-answer").value = "";
+  setLanModal(true);
+  showLanStep("join");
+});
+$("#lan-modal-close").addEventListener("click", () => setLanModal(false));
+$("#lan-modal-backdrop").addEventListener("click", (event) => {
+  if (event.target === $("#lan-modal-backdrop")) setLanModal(false);
+});
+$("#lan-create-answer").addEventListener("click", createLanAnswer);
+$("#lan-connect-host").addEventListener("click", connectLanHost);
+$("#lan-copy-offer").addEventListener("click", () => copyLanCode("#lan-offer"));
+$("#lan-copy-answer").addEventListener("click", () => copyLanCode("#lan-answer"));
+$("#lan-end-session").addEventListener("click", () => {
+  closeLanSession();
+  setLanModal(false);
+  if (state.mode === "lan") finishLanGame("LAN session ended.");
 });
 $("#tournament-button").addEventListener("click", startTournamentQueue);
 $("#tournament-return").addEventListener("click", () => showTournamentPage(false));
@@ -1623,7 +2124,16 @@ $("#flip-board").addEventListener("click", () => {
   renderBoard();
 });
 $("#resign-button").addEventListener("click", () => {
-  if (!state.gameId || !confirm("Resign this game? Your opponent will win, and you will lose up to 10 EXP.")) return;
+  if (!state.gameId || !confirm("Resign this game?")) return;
+  if (state.mode === "bot-local") {
+    $("#resign-button").disabled = true;
+    finishLocalBotGame("loss", "You resigned.");
+    return;
+  }
+  if (state.mode === "lan") {
+    finishLanGame("You resigned.", { type: "resign" });
+    return;
+  }
   if (state.mode === "bot") {
     $("#resign-button").disabled = true;
     api(`/api/bot/games/${encodeURIComponent(state.gameId)}/resign`, { method: "POST" })
@@ -1671,3 +2181,5 @@ if (state.token) {
     state.token = null;
   });
 }
+
+if (guestStorageWarning) toast("Saved guest progression could not be read. New progress can still be saved.");

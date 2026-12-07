@@ -36,7 +36,7 @@
     <main>
       <section class="play-area" id="play-area">
         <div class="section-heading">
-          <div><div class="eyebrow"><span class="eyebrow-rule"></span> PLAY ONLINE WITH MATCHMAKING</div><h2>Start a game.</h2></div>
+          <div><div class="eyebrow"><span class="eyebrow-rule"></span> PLAY ONLINE OR LOCALLY</div><h2>Start a game.</h2></div>
           <div class="time-controls" role="group" aria-label="Match time control">
             <span class="control-label">TIME CONTROL</span>
             <button class="time-option active" data-time-control="600000" aria-pressed="true"><span>10 + 0</span><small>Rapid</small></button>
@@ -65,10 +65,12 @@
               <div class="match-card-top"><span class="section-kicker">MATCHMAKING</span><span class="match-pulse"></span></div>
               <div class="match-icon">♞</div>
               <h3 id="match-title">Choose your opponent.</h3>
-              <p id="match-description">Find ranked players, join a 16-player tournament, or practice against a bot.</p>
+              <p id="match-description">Find ranked players, practice against the bot, or play directly with someone on your network.</p>
               <button class="button button-primary match-button" id="match-button">Find online player <span class="button-arrow">↗</span></button>
               <button class="button button-outline match-button tournament-button" id="tournament-button">Chess tournament · 16 players</button>
               <button class="button button-outline match-button bot-button" id="bot-button">Play vs bot</button>
+              <button class="button button-outline match-button lan-button" id="lan-host-button" type="button">Host LAN game</button>
+              <button class="button button-outline match-button lan-button" id="lan-join-button" type="button">Join LAN game</button>
               <div class="match-meta"><span id="selected-time-summary">10-minute rapid</span><span>Rank-based matchmaking</span><span>Worldwide player pool</span></div>
             </div>
             <div class="moves-card">
@@ -205,6 +207,35 @@
       <label class="admin-search-label" for="admin-search">Find a player</label>
       <input class="admin-search" id="admin-search" type="search" autocomplete="off" placeholder="Search usernames">
       <div class="admin-users" id="admin-users" aria-live="polite"></div>
+    </section>
+  </div>
+  <div class="modal-backdrop hidden" id="lan-modal-backdrop">
+    <section class="auth-modal lan-modal" role="dialog" aria-modal="true" aria-labelledby="lan-modal-title">
+      <button class="modal-close" id="lan-modal-close" type="button" aria-label="Close dialog">×</button>
+      <div class="modal-brand">♞</div><div class="eyebrow"><span class="eyebrow-rule"></span> DIRECT LAN GAME</div>
+      <h2 id="lan-modal-title">Connect<br><span class="headline-accent">peer to peer.</span></h2>
+      <p class="modal-intro">Exchange the session codes directly with someone on the same network. Codes and moves stay between your browsers; no ChessOnline server is used.</p>
+      <section class="lan-step hidden" data-lan-step="host">
+        <label for="lan-offer">Your offer code</label>
+        <textarea id="lan-offer" rows="5" readonly spellcheck="false"></textarea>
+        <button class="button button-outline lan-copy" id="lan-copy-offer" type="button">Copy offer code</button>
+        <p class="lan-help" id="lan-host-status" aria-live="polite">Preparing a direct connection…</p>
+        <label for="lan-remote-answer">Answer from the other player</label>
+        <textarea id="lan-remote-answer" rows="5" spellcheck="false" placeholder="Paste their answer code here"></textarea>
+        <button class="button button-primary auth-submit" id="lan-connect-host" type="button">Connect to player</button>
+      </section>
+      <section class="lan-step hidden" data-lan-step="join">
+        <label for="lan-remote-offer">Offer code from the host</label>
+        <textarea id="lan-remote-offer" rows="5" spellcheck="false" placeholder="Paste the host’s offer code here"></textarea>
+        <button class="button button-primary auth-submit" id="lan-create-answer" type="button">Create answer code</button>
+      </section>
+      <section class="lan-step hidden" data-lan-step="answer">
+        <label for="lan-answer">Your answer code</label>
+        <textarea id="lan-answer" rows="5" readonly spellcheck="false"></textarea>
+        <button class="button button-outline lan-copy" id="lan-copy-answer" type="button">Copy answer code</button>
+        <p class="lan-help" id="lan-answer-status" aria-live="polite">Send this answer code back to the host.</p>
+      </section>
+      <button class="text-button lan-end" id="lan-end-session" type="button">End LAN session</button>
     </section>
   </div>
   <script src="https://unpkg.com/socket.io-client@4.8.1/dist/socket.io.min.js"></script>
