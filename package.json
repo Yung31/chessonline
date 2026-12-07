@@ -1,6 +1,6 @@
 {
   "name": "chessonline",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "A real-time online chess platform",
   "main": "server.js",

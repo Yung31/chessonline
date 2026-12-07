@@ -69,6 +69,9 @@ const state = {
   queuedAt: null,
   queueTimer: null,
   authMode: "register",
+  signupStep: 1,
+  signupProfilePicture: null,
+  signupPicturePreviewUrl: null,
   friends: [],
   incomingFriends: [],
   outgoingFriends: [],
@@ -689,13 +692,13 @@ function updatePlayerBars() {
   $("#your-exp").textContent = state.account
     ? `${experience.toLocaleString()} ${botProgress ? "BOT " : ""}EXP${state.account.isGuest ? " · local" : ""}`
     : "Ranked play";
-  $("#your-avatar").textContent = state.account?.username.slice(0, 1).toUpperCase() || "G";
+  updatePlayerAvatar("your", state.account, "G");
   $("#your-label").textContent = state.gameId
     ? `${state.color === "white" ? "White" : "Black"} · You`
     : state.account?.isGuest ? "Local guest" : "Your account";
   $("#opponent-name").textContent = state.opponent?.username || "Opponent";
   $("#opponent-exp").textContent = state.opponent ? `${state.opponent.experience.toLocaleString()} EXP` : "Player rank";
-  $("#opponent-avatar").textContent = state.opponent?.username.slice(0, 1).toUpperCase() || "—";
+  updatePlayerAvatar("opponent", state.opponent, "—");
   $("#opponent-label").textContent = state.opponent ? `${state.color === "white" ? "Black" : "White"} · Opponent` : "Waiting for a match";
   updateRankBadge("your", state.account ? { ...state.account, rank } : null);
   updateRankBadge("opponent", state.opponent);
@@ -703,9 +706,36 @@ function updatePlayerBars() {
   updateProgressNotification();
 }
 
+function updatePlayerAvatar(prefix, account, fallback) {
+  const avatar = $(`#${prefix}-avatar`);
+  avatar.replaceChildren();
+  avatar.disabled = !account;
+  avatar.setAttribute("aria-label", account ? `View ${account.username}'s profile` : "No player profile");
+  if (account?.avatarUrl) {
+    const image = document.createElement("img");
+    image.src = new URL(account.avatarUrl, API_URL).href;
+    image.alt = `${account.username}'s profile picture`;
+    avatar.append(image);
+  } else {
+    avatar.textContent = account?.username.slice(0, 1).toUpperCase() || fallback;
+  }
+}
+
+function renderBadges(container, badges = []) {
+  container.replaceChildren();
+  if (badges.includes("dev")) {
+    const badge = document.createElement("span");
+    badge.className = "developer-badge";
+    badge.textContent = "DEV";
+    badge.title = "Developer";
+    container.append(badge);
+  }
+}
+
 function updateRankBadge(prefix, account) {
   const image = $(`#${prefix}-rank-icon`);
   const label = $(`#${prefix}-rank-label`);
+  renderBadges($(`#${prefix}-badges`), account?.badges);
   const rank = account?.rank;
   image.classList.toggle("hidden", !rank);
   label.classList.toggle("hidden", !rank);
@@ -713,6 +743,21 @@ function updateRankBadge(prefix, account) {
   image.src = rankImageUrl(rank);
   image.alt = `${rank.name} emblem`;
   label.textContent = rank.name;
+}
+
+function openPlayerProfile(account) {
+  if (!account) return;
+  const picture = $("#player-profile-picture");
+  const pictureUrl = account.avatarUrl ? new URL(account.avatarUrl, API_URL).href : null;
+  picture.classList.toggle("hidden", !pictureUrl);
+  $("#player-profile-placeholder").classList.toggle("hidden", Boolean(pictureUrl));
+  picture.alt = pictureUrl ? `${account.username}'s profile picture` : "";
+  if (pictureUrl) picture.src = pictureUrl;
+  $("#player-profile-name").textContent = account.username;
+  $("#player-profile-rank").textContent = account.rank?.name || "Guest";
+  renderBadges($("#player-profile-badges"), account.badges);
+  $("#player-profile-exp").textContent = `${(account.experience || 0).toLocaleString()} EXP`;
+  $("#player-profile-backdrop").classList.remove("hidden");
 }
 
 function rankImageUrl(rank) {
@@ -1776,8 +1821,11 @@ async function processEmailLink() {
 
 async function authenticate(event) {
   event.preventDefault();
+  const button = event.submitter || $("#auth-submit");
+  if (state.authMode === "register") {
+    ["#username", "#password", "#signup-email"].forEach((selector) => { $(selector).disabled = false; });
+  }
   const form = new FormData(event.currentTarget);
-  const button = $("#auth-submit");
   const submittedEmail = String(form.get("email") || "").trim();
   button.disabled = true;
   try {
@@ -1786,11 +1834,21 @@ async function authenticate(event) {
       body: JSON.stringify({
         username: form.get("username"),
         password: form.get("password"),
-        ...(state.authMode === "register" && submittedEmail ? { email: submittedEmail } : {})
+        ...(state.authMode === "register" && submittedEmail ? { email: submittedEmail } : {}),
+        ...(state.authMode === "register" && state.signupProfilePicture
+          ? { profilePicture: state.signupProfilePicture }
+          : {})
       })
     });
     state.token = payload.token;
     state.account = payload.account;
+    if (state.authMode === "register") {
+      state.signupProfilePicture = null;
+      $("#signup-profile-picture").value = "";
+      $("#signup-picture-preview").classList.add("hidden");
+      if (state.signupPicturePreviewUrl) URL.revokeObjectURL(state.signupPicturePreviewUrl);
+      state.signupPicturePreviewUrl = null;
+    }
     localStorage.setItem("chessonline-token", state.token);
     setAuthModal(false);
     $("#open-auth").classList.add("hidden");
@@ -1895,17 +1953,79 @@ function startTournamentQueue() {
 
 function showAuthMode(mode) {
   state.authMode = mode;
+  state.signupStep = 1;
   document.querySelectorAll(".auth-tab").forEach((tab) => tab.classList.toggle("active", tab.dataset.mode === mode));
   $("#signup-email-field").classList.toggle("hidden", mode !== "register");
   $(".auth-links").classList.toggle("hidden", mode === "register");
-  $("#auth-submit").innerHTML = `${mode === "register" ? "Create account" : "Sign in"} <span class="button-arrow">↗</span>`;
+  $("#auth-submit").innerHTML = `Sign in <span class="button-arrow">↗</span>`;
+  $("#signup-submit").innerHTML = `Create account <span class="button-arrow">↗</span>`;
   $("#password").setAttribute("autocomplete", mode === "register" ? "new-password" : "current-password");
   $("#modal-title").innerHTML = mode === "register" ? 'Create an<br><span class="headline-accent">account.</span>' : 'Welcome<br><span class="headline-accent">back.</span>';
   $("#auth-intro").textContent = mode === "register" ? "Save your rank, find matches, and manage your friends." : "Sign in to access your rank, matches, and friends.";
+  updateSignupStep();
+}
+
+function updateSignupStep() {
+  const registering = state.authMode === "register";
+  const secondStep = registering && state.signupStep === 2;
+  $("#signup-step-1").classList.toggle("hidden", secondStep);
+  $("#signup-step-2").classList.toggle("hidden", !secondStep);
+  $("#signup-next").classList.toggle("hidden", !registering);
+  $("#auth-submit").classList.toggle("hidden", registering);
+  $("#signup-submit").classList.toggle("hidden", !registering);
+  ["#username", "#password", "#signup-email"].forEach((selector) => {
+    $(selector).disabled = secondStep;
+  });
+  $(".auth-links").classList.toggle("hidden", registering || secondStep);
 }
 
 $("#auth-form").addEventListener("submit", authenticate);
+$("#signup-next").addEventListener("click", () => {
+  if (!$("#auth-form").reportValidity()) return;
+  state.signupStep = 2;
+  updateSignupStep();
+  $("#signup-profile-picture").focus();
+});
+$("#signup-back").addEventListener("click", () => {
+  state.signupStep = 1;
+  updateSignupStep();
+});
+$("#signup-profile-picture").addEventListener("change", async (event) => {
+  const file = event.currentTarget.files[0];
+  state.signupProfilePicture = null;
+  $("#signup-picture-preview").classList.add("hidden");
+  if (state.signupPicturePreviewUrl) URL.revokeObjectURL(state.signupPicturePreviewUrl);
+  state.signupPicturePreviewUrl = null;
+  if (!file) return;
+  if (file.type !== "image/png" || file.size > 1024 * 1024) {
+    event.currentTarget.value = "";
+    toast("Choose a PNG no larger than 1 MB.");
+    return;
+  }
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    }
+    state.signupProfilePicture = `data:image/png;base64,${btoa(binary)}`;
+    state.signupPicturePreviewUrl = URL.createObjectURL(file);
+    const preview = $("#signup-picture-preview");
+    preview.src = state.signupPicturePreviewUrl;
+    preview.classList.remove("hidden");
+  } catch (error) {
+    console.error("Could not read the selected profile picture.", error);
+    event.currentTarget.value = "";
+    toast("Could not read that profile picture. Try another PNG.");
+  }
+});
 document.querySelectorAll(".auth-tab").forEach((tab) => tab.addEventListener("click", () => showAuthMode(tab.dataset.mode)));
+$("#your-avatar").addEventListener("click", () => openPlayerProfile(state.account));
+$("#opponent-avatar").addEventListener("click", () => openPlayerProfile(state.opponent));
+$("#player-profile-close").addEventListener("click", () => $("#player-profile-backdrop").classList.add("hidden"));
+$("#player-profile-backdrop").addEventListener("click", (event) => {
+  if (event.target === $("#player-profile-backdrop")) $("#player-profile-backdrop").classList.add("hidden");
+});
 $("#open-auth").addEventListener("click", () => setAuthModal(true));
 $("#modal-close").addEventListener("click", () => setAuthModal(false));
 $("#modal-backdrop").addEventListener("click", (event) => { if (event.target === $("#modal-backdrop")) setAuthModal(false); });
@@ -2153,6 +2273,7 @@ window.addEventListener("keydown", (event) => {
     setAdminModal(false);
     setFriendsDrawer(false);
     $("#recovery-modal-backdrop").classList.add("hidden");
+    $("#player-profile-backdrop").classList.add("hidden");
     $("#account-modal-backdrop").classList.add("hidden");
     $("#challenge-modal-backdrop").classList.add("hidden");
   }

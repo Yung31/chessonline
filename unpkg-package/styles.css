@@ -87,7 +87,9 @@ a { color: inherit; text-decoration: none; }
 .player-bar { min-height: 105px; display: flex; align-items: center; gap: 12px; padding: 10px 13px; border: 1px solid var(--line); background: #101010; }
 .opponent-bar { border-radius: 7px 7px 0 0; }
 .self-bar { border-radius: 0 0 7px 7px; }
-.player-avatar { width: 43px; height: 43px; display: grid; place-items: center; flex: 0 0 auto; border: 1px solid #424242; border-radius: 50%; background: #222; color: var(--green); font-size: 17px; font-weight: 800; }
+.player-avatar { width: 43px; height: 43px; display: grid; place-items: center; flex: 0 0 auto; overflow: hidden; padding: 0; border: 1px solid #424242; border-radius: 50%; background: #222; color: var(--green); cursor: pointer; font-size: 17px; font-weight: 800; }
+.player-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.player-avatar:hover { border-color: var(--green); }
 .opponent-avatar { border-color: #55496f; background: #29232f; color: #cdb9f8; }
 .player-rank-icon { width: 64px; height: 64px; flex: 0 0 auto; object-fit: contain; }
 .player-detail { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -96,6 +98,8 @@ a { color: inherit; text-decoration: none; }
 .player-detail > span { color: #999; font-size: 10px; }
 .player-detail > .player-exp { color: #c4b0ff; font: 600 10px "IBM Plex Mono", monospace; }
 .rank-label { flex: 0 0 auto; padding: 4px 6px; border: 1px solid #4f4662; border-radius: 4px; background: #292331; color: #d3c4fa; font: 9px "IBM Plex Mono", monospace; white-space: nowrap; }
+.player-badges { display: inline-flex; align-items: center; gap: 5px; }
+.developer-badge { color: #ff3bdf; font: 800 10px "IBM Plex Mono", monospace; letter-spacing: .12em; text-shadow: 0 0 5px currentColor; animation: dev-rgb .8s linear infinite; }
 .player-clock { margin-left: auto; padding: 7px 9px; border: 1px solid #363636; border-radius: 4px; background: #080808; color: #e8e8e8; font: 600 17px "IBM Plex Mono", monospace; }
 .clock-low { color: #ff9a79; }
 .live-board-wrap { position: relative; aspect-ratio: 1; background: #222; }
@@ -259,6 +263,20 @@ footer > span b { padding-left: 4px; color: var(--green); }
 .auth-modal form input { width: 100%; min-height: 42px; padding: 0 11px; border: 1px solid #3d3d3d; border-radius: 4px; outline: 0; background: #090909; color: #eee; font-size: 11px; }
 .auth-modal form input:focus { border-color: #91b85f; }
 .auth-submit { width: 100%; margin-top: 16px; }
+.signup-step-heading { margin: 17px 0 10px; }
+.signup-step-heading p { margin: 8px 0; color: #ddd; font-size: 13px; font-weight: 700; }
+.signup-step-heading p span { color: #999; font-size: 10px; font-weight: 400; }
+#signup-profile-picture { min-height: 44px; padding: 9px; }
+.signup-picture-preview { width: 100px; height: 100px; display: block; margin: 14px auto 0; border: 1px solid #444; border-radius: 50%; object-fit: cover; }
+.signup-step-actions { display: flex; gap: 10px; align-items: center; margin-top: 16px; }
+.signup-step-actions .auth-submit { flex: 1; margin: 0; }
+.public-profile-modal { width: min(100%, 360px); text-align: center; }
+.public-profile-modal .eyebrow { justify-content: center; }
+.public-profile-modal h2 { margin: 12px 0; overflow-wrap: anywhere; }
+.player-profile-picture { width: 112px; height: 112px; display: block; margin: 0 auto 16px; border: 2px solid #454545; border-radius: 50%; background: #222; object-fit: cover; }
+.player-profile-meta { display: flex; justify-content: center; align-items: center; gap: 8px; margin: 0 0 12px; }
+.player-profile-meta .developer-badge { font-size: 12px; }
+.player-profile-meta .rank-label:empty { display: none; }
 .lan-modal { width: min(100%, 520px); max-height: calc(100vh - 32px); overflow-y: auto; }
 .lan-modal h2 { font-size: 39px; }
 .lan-step { margin-top: 18px; }
@@ -301,6 +319,7 @@ footer > span b { padding-left: 4px; color: var(--green); }
 @keyframes progress-in { from { opacity: 0; transform: translate(50%, 8px); } to { opacity: 1; transform: translate(50%, 0); } }
 @keyframes rise-in { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes move-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes dev-rgb { 0% { color: #ff3030; } 20% { color: #ffdc35; } 40% { color: #40ff65; } 60% { color: #35eaff; } 80% { color: #7d4dff; } 100% { color: #ff38ce; } }
 
 button:not(:disabled):active { transform: scale(.98); }
 .match-card, .moves-card, .player-bar, .profile-rank, .friend-row, .admin-user-row { transition: border-color .18s ease, background .18s ease, box-shadow .18s ease, transform .18s ease; }

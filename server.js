@@ -27,6 +27,8 @@ const JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET || JWT_SECRET.length < 32) {
   throw new Error("Set JWT_SECRET to a random secret of at least 32 characters.");
 }
+const MAX_PROFILE_PICTURE_BYTES = 1024 * 1024;
+const DEVELOPER_USERNAME = normalizeUsername((process.env.DEVELOPER_USERNAME || "etc").trim());
 const ADMIN_ACCESS_KEY = process.env.ADMIN_ACCESS_KEY || "";
 const ADMIN_USERNAME = normalizeUsername((process.env.ADMIN_USERNAME || "").trim());
 const CONFIGURED_CLIENT_ORIGINS = (process.env.CLIENT_ORIGIN || "")
@@ -92,6 +94,8 @@ db.exec(`
     win_streak INTEGER NOT NULL DEFAULT 0,
     bot_experience INTEGER NOT NULL DEFAULT 0,
     bot_win_streak INTEGER NOT NULL DEFAULT 0,
+    profile_picture BLOB,
+    profile_picture_updated_at INTEGER,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
   CREATE TABLE IF NOT EXISTS friendships (
@@ -140,6 +144,8 @@ ensureColumn("accounts", "experience", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("accounts", "win_streak", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("accounts", "bot_experience", "INTEGER NOT NULL DEFAULT 0");
 ensureColumn("accounts", "bot_win_streak", "INTEGER NOT NULL DEFAULT 0");
+ensureColumn("accounts", "profile_picture", "BLOB");
+ensureColumn("accounts", "profile_picture_updated_at", "INTEGER");
 ensureColumn("accounts", "username_key", "TEXT");
 ensureColumn("accounts", "email", "TEXT COLLATE NOCASE");
 ensureColumn("accounts", "email_verified", "INTEGER NOT NULL DEFAULT 0");
@@ -223,7 +229,7 @@ app.use((req, res, next) => {
   if (req.method === "OPTIONS") return res.sendStatus(204);
   next();
 });
-app.use(express.json({ limit: "16kb" }));
+app.use(express.json({ limit: "1400kb" }));
 app.use("/ranks", express.static(path.join(__dirname, "ranks"), { maxAge: "1d" }));
 const frontendFiles = new Map([
   ["/", "index.html"],
@@ -269,7 +275,9 @@ function publicAccount(account) {
     rank: rankForExperience(experience),
     botExperience,
     botWinStreak: account.bot_win_streak || 0,
-    botRank: rankForExperience(botExperience)
+    botRank: rankForExperience(botExperience),
+    avatarUrl: account.profile_picture_updated_at ? `/api/accounts/${account.id}/avatar` : null,
+    badges: normalizeUsername(account.username) === DEVELOPER_USERNAME ? ["dev"] : []
   };
 }
 
@@ -285,9 +293,22 @@ function sessionAccount(account) {
 function getAccountById(id) {
   return db.prepare(`
     SELECT id, username, username_key, email, email_verified, token_version,
-      experience, win_streak, bot_experience, bot_win_streak
+      experience, win_streak, bot_experience, bot_win_streak, profile_picture_updated_at
     FROM accounts WHERE id = ?
   `).get(id);
+}
+
+function decodeProfilePicture(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const match = typeof value === "string" && value.match(/^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/);
+  if (!match) return false;
+  const data = Buffer.from(match[1], "base64");
+  if (data.length === 0 || data.length > MAX_PROFILE_PICTURE_BYTES ||
+    data.toString("base64") !== match[1] ||
+    !data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+    return false;
+  }
+  return data;
 }
 
 function hashOpaqueToken(token) {
@@ -374,7 +395,7 @@ function requireAdminKey(req, res, next) {
 }
 
 app.post("/api/auth/register", rateLimit(10, 60 * 60 * 1000), async (req, res) => {
-  const { username, password, email: submittedEmail } = req.body || {};
+  const { username, password, email: submittedEmail, profilePicture: submittedProfilePicture } = req.body || {};
   if (!validUsername(username)) {
     return res.status(400).json({ error: "Username must be 3–18 letters, numbers, or underscores." });
   }
@@ -383,6 +404,10 @@ app.post("/api/auth/register", rateLimit(10, 60 * 60 * 1000), async (req, res) =
   }
   if (typeof password !== "string" || password.length < 8 || Buffer.byteLength(password, "utf8") > 72) {
     return res.status(400).json({ error: "Password must be between 8 and 72 characters." });
+  }
+  const profilePicture = decodeProfilePicture(submittedProfilePicture);
+  if (profilePicture === false) {
+    return res.status(400).json({ error: "Profile picture must be a PNG no larger than 1 MB." });
   }
   let email = null;
   if (submittedEmail !== undefined && submittedEmail !== null && submittedEmail !== "") {
@@ -413,8 +438,11 @@ app.post("/api/auth/register", rateLimit(10, 60 * 60 * 1000), async (req, res) =
     const passwordHash = await bcrypt.hash(password, 12);
     let verificationToken;
     db.transaction(() => {
-      db.prepare("INSERT INTO accounts (id, username, username_key, password_hash) VALUES (?, ?, ?, ?)")
-        .run(id, username, usernameKey, passwordHash);
+      db.prepare(`
+        INSERT INTO accounts (
+          id, username, username_key, password_hash, profile_picture, profile_picture_updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+      `).run(id, username, usernameKey, passwordHash, profilePicture, profilePicture ? Date.now() : null);
       if (email) verificationToken = createAccountToken(id, "verify-email", email);
     })();
     const account = getAccountById(id);
@@ -578,6 +606,14 @@ app.post("/api/auth/reset-password", rateLimit(10, 60 * 60 * 1000), async (req, 
 });
 
 app.get("/api/me", auth, (req, res) => res.json({ account: sessionAccount(req.account) }));
+
+app.get("/api/accounts/:id/avatar", (req, res) => {
+  const account = db.prepare("SELECT profile_picture FROM accounts WHERE id = ?").get(req.params.id);
+  if (!account || !account.profile_picture) return res.sendStatus(404);
+  res.setHeader("Content-Type", "image/png");
+  res.setHeader("Cache-Control", "public, max-age=300");
+  res.send(account.profile_picture);
+});
 
 app.post("/api/admin/verify-key", auth, requireAdmin, (req, res) => {
   if (!ADMIN_ACCESS_KEY) {

@@ -34,6 +34,7 @@ function expectNoEvent(socket, event, timeout) {
 }
 
 async function request(base, route, token, body, method, adminKey) {
+  console.log("integration request:", method || (body === undefined ? "GET" : "POST"), route);
   const response = await fetch(`${base}${route}`, {
     method: method || (body === undefined ? "GET" : "POST"),
     headers: {
@@ -176,6 +177,7 @@ test("accounts, friend requests, and authoritative online game flow work togethe
       CLIENT_ORIGIN: "https://chessonline.example.github.io,https://chessonline-backend.onrender.com",
       ADMIN_ACCESS_KEY: "test-admin-access-key",
       ADMIN_USERNAME: "owner",
+      DEVELOPER_USERNAME: "owner",
       FRONTEND_URL: "https://chessonline.example.github.io/chessogithub/",
       SMTP_HOST: "127.0.0.1",
       SMTP_PORT: String(smtp.port),
@@ -222,10 +224,15 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     const homeHtml = await homeResponse.text();
     assert.match(homeHtml, /<script type="module" src="\.\/app\.js"><\/script>/);
     assert.match(homeHtml, /id="drawer-friend-form"/);
+    assert.match(homeHtml, /id="signup-step-2"/);
+    assert.match(homeHtml, /id="player-profile-backdrop"/);
     assert.doesNotMatch(homeHtml, /friend-modal-backdrop|community-strip/);
     const appSourceResponse = await fetch(`${base}/app.js`);
     assert.equal(appSourceResponse.status, 200);
-    assert.match(await appSourceResponse.text(), /await import\(new URL\("\/vendor\/chess\.js", API_URL\)\)/);
+    assert.match(
+      await appSourceResponse.text(),
+      /import\((?:new URL\("\/vendor\/chess\.js", API_URL\)|"https:\/\/cdn\.jsdelivr\.net\/npm\/chess\.js@1\.4\.0\/\+esm")\)/
+    );
     const sameOrigin = new URL(base);
     sameOrigin.protocol = "https:";
     const sameOriginAppResponse = await fetch(`${base}/app.js`, {
@@ -249,19 +256,39 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     assert.equal(migratedDatabase.pragma("table_info(accounts)").some((column) => column.name === "rating"), false);
     migratedDatabase.close();
     const suffix = crypto.randomBytes(4).toString("hex");
-    const alice = await request(base, "/api/auth/register", null, { username: `alice_${suffix}`, password: "valid-password-1" });
+    const profilePicture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jgXcAAAAASUVORK5CYII=";
+    const alice = await request(base, "/api/auth/register", null, {
+      username: `alice_${suffix}`,
+      password: "valid-password-1",
+      profilePicture
+    });
     const bob = await request(base, "/api/auth/register", null, { username: `bob_${suffix}`, password: "valid-password-2" });
     const owner = await request(base, "/api/auth/register", null, { username: "owner", password: "valid-password-3" });
     assert.equal(alice.status, 201);
     assert.equal(bob.status, 201);
     assert.equal(owner.status, 201);
     assert.equal(owner.data.account.isAdmin, true);
+    assert.deepEqual(owner.data.account.badges, ["dev"]);
     assert.equal(alice.data.account.isAdmin, false);
+    assert.deepEqual(alice.data.account.badges, []);
+    assert.equal(typeof alice.data.account.avatarUrl, "string");
     assert.equal(Object.hasOwn(alice.data.account, "rating"), false);
     assert.equal(alice.data.account.experience, 0);
     assert.equal(alice.data.account.rank.level, 1);
     assert.equal(alice.data.account.botExperience, 0);
     assert.equal(alice.data.account.botRank.level, 1);
+    const avatarResponse = await fetch(`${base}${alice.data.account.avatarUrl}`);
+    assert.equal(avatarResponse.status, 200);
+    assert.equal(avatarResponse.headers.get("content-type"), "image/png");
+    assert.deepEqual(
+      Buffer.from(await avatarResponse.arrayBuffer()),
+      Buffer.from(profilePicture.slice("data:image/png;base64,".length), "base64")
+    );
+    assert.equal((await request(base, "/api/auth/register", null, {
+      username: `badimage_${suffix}`,
+      password: "valid-password-6",
+      profilePicture: "data:image/jpeg;base64,aGVsbG8="
+    })).status, 400);
     assert.equal((await fetch(`${base}/ranks/MCC_-_Rank_1.webp`)).status, 200);
     assert.equal((await request(base, "/api/auth/register", null, { username: `alice_${suffix}`, password: "another-password" })).status, 409);
     assert.equal((await request(base, "/api/auth/register", null, {
@@ -354,6 +381,8 @@ test("accounts, friend requests, and authoritative online game flow work togethe
     assert.notEqual(aliceGame.color, bobGame.color);
     assert.equal(aliceGame.fen, bobGame.fen);
     assert.equal(aliceGame.timeControl, 180_000);
+    assert.equal(bobGame.opponent.avatarUrl, alice.data.account.avatarUrl);
+    assert.deepEqual(bobGame.opponent.badges, []);
     assert.deepEqual(aliceGame.clocks, { w: 180_000, b: 180_000 });
 
     const whiteSocket = aliceGame.color === "white" ? aliceSocket : bobSocket;

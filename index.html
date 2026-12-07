@@ -46,16 +46,16 @@
         <div class="game-layout">
           <div class="board-column">
             <div class="player-bar opponent-bar">
-              <div class="player-avatar opponent-avatar" id="opponent-avatar">♟</div>
+              <button class="player-avatar opponent-avatar" id="opponent-avatar" type="button" aria-label="View opponent profile">♟</button>
               <img class="player-rank-icon" id="opponent-rank-icon" src="./ranks/MCC_-_Rank_1.webp" alt="Rank 1 emblem">
-              <div class="player-detail"><div class="player-name-row"><strong id="opponent-name">Opponent</strong><span class="rank-label" id="opponent-rank-label">Rank 1</span></div><span class="player-exp" id="opponent-exp">Player rank</span><span id="opponent-label">Waiting for a match</span></div>
+              <div class="player-detail"><div class="player-name-row"><strong id="opponent-name">Opponent</strong><span class="rank-label" id="opponent-rank-label">Rank 1</span><span class="player-badges" id="opponent-badges"></span></div><span class="player-exp" id="opponent-exp">Player rank</span><span id="opponent-label">Waiting for a match</span></div>
               <div class="player-clock" id="opponent-clock">10:00</div>
             </div>
             <div class="live-board-wrap"><div class="live-board" id="live-board" role="grid" aria-label="Chess game board"></div><div class="board-overlay" id="board-overlay"><span class="overlay-knight">♞</span><b>No active game</b><span>Choose a time control and find a match.</span></div></div>
             <div class="player-bar self-bar">
-              <div class="player-avatar self-avatar" id="your-avatar">♙</div>
+              <button class="player-avatar self-avatar" id="your-avatar" type="button" aria-label="View your profile">♙</button>
               <img class="player-rank-icon" id="your-rank-icon" src="./ranks/MCC_-_Rank_1.webp" alt="Rank 1 emblem">
-              <div class="player-detail"><div class="player-name-row"><strong id="your-name">Guest</strong><span class="rank-label" id="your-rank-label">Rank 1</span></div><span class="player-exp" id="your-exp">Ranked play</span><span id="your-label">Your account</span></div>
+              <div class="player-detail"><div class="player-name-row"><strong id="your-name">Guest</strong><span class="rank-label" id="your-rank-label">Rank 1</span><span class="player-badges" id="your-badges"></span></div><span class="player-exp" id="your-exp">Ranked play</span><span id="your-label">Your account</span></div>
               <div class="player-clock" id="your-clock">10:00</div>
             </div>
             <div class="board-actions"><span id="board-hint">Select your playstyle.</span><button class="text-button" id="flip-board">Flip board</button><button class="text-button" id="resign-button" disabled>Resign</button></div>
@@ -151,9 +151,35 @@
       <h2 id="modal-title">Create an<br><span class="headline-accent">account.</span></h2>
       <p class="modal-intro" id="auth-intro">Save your rank, find matches, and manage your friends.</p>
       <div class="auth-tabs"><button class="auth-tab active" data-mode="register">Create account</button><button class="auth-tab" data-mode="login">Sign in</button></div>
-      <form id="auth-form"><label for="username">Username</label><input id="username" name="username" autocomplete="username" minlength="3" maxlength="18" placeholder="e.g. knightowl" required><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="At least 8 characters" required><div class="optional-email-field" id="signup-email-field"><label for="signup-email">Recovery email <span>(optional)</span></label><input id="signup-email" name="email" type="email" autocomplete="email" placeholder="you@example.com"><small>Verify it to recover your account if you forget your password.</small></div><button class="button button-primary auth-submit" id="auth-submit" type="submit">Create account <span class="button-arrow">↗</span></button></form>
+      <form id="auth-form">
+        <div id="signup-step-1">
+          <label for="username">Username</label><input id="username" name="username" autocomplete="username" minlength="3" maxlength="18" placeholder="e.g. knightowl" required>
+          <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" placeholder="At least 8 characters" required>
+          <div class="optional-email-field" id="signup-email-field"><label for="signup-email">Recovery email <span>(optional)</span></label><input id="signup-email" name="email" type="email" autocomplete="email" placeholder="you@example.com"><small>Verify it to recover your account if you forget your password.</small></div>
+          <button class="button button-primary auth-submit" id="signup-next" type="button">Continue <span class="button-arrow">↗</span></button>
+          <button class="button button-primary auth-submit" id="auth-submit" type="submit">Sign in <span class="button-arrow">↗</span></button>
+        </div>
+        <div id="signup-step-2" class="hidden">
+          <div class="signup-step-heading"><span class="section-kicker">STEP 2 OF 2</span><p>Add a profile picture <span>(optional)</span></p></div>
+          <label for="signup-profile-picture">Profile picture · PNG up to 1 MB</label>
+          <input id="signup-profile-picture" name="profilePicture" type="file" accept="image/png">
+          <img class="signup-picture-preview hidden" id="signup-picture-preview" alt="Profile picture preview">
+          <div class="signup-step-actions"><button class="button button-outline" id="signup-back" type="button">Back</button><button class="button button-primary auth-submit" id="signup-submit" type="submit">Create account <span class="button-arrow">↗</span></button></div>
+        </div>
+      </form>
       <div class="auth-links"><button class="text-button" id="forgot-username-open" type="button">Forgot username?</button><button class="text-button" id="forgot-password-open" type="button">Forgot password?</button></div>
       <p class="auth-note">Every account starts at Rank 1.</p>
+    </section>
+  </div>
+  <div class="modal-backdrop hidden" id="player-profile-backdrop">
+    <section class="auth-modal public-profile-modal" role="dialog" aria-modal="true" aria-labelledby="player-profile-name">
+      <button class="modal-close" id="player-profile-close" type="button" aria-label="Close profile">×</button>
+      <img class="player-profile-picture" id="player-profile-picture" alt="">
+      <div class="modal-brand hidden" id="player-profile-placeholder">♙</div>
+      <div class="eyebrow"><span class="eyebrow-rule"></span> PLAYER PROFILE</div>
+      <h2 id="player-profile-name"></h2>
+      <div class="player-profile-meta"><span class="rank-label" id="player-profile-rank"></span><span id="player-profile-badges"></span></div>
+      <p class="modal-intro" id="player-profile-exp"></p>
     </section>
   </div>
   <div class="modal-backdrop hidden" id="recovery-modal-backdrop">

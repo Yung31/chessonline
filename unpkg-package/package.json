@@ -1,6 +1,6 @@
 {
   "name": "chessonline-static-client",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "ChessOnline browser frontend",
   "files": [
     "index.html",
